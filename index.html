@@ -180,6 +180,16 @@ nav.tabs.dragging #dockPill{transition:none}
 #segPill{transition:left .45s cubic-bezier(.3,1.9,.35,1), width .45s cubic-bezier(.3,1.9,.35,1), background .3s}
 input,select{transition:transform .25s cubic-bezier(.34,2,.45,1), border-color .2s, box-shadow .2s}
 input:focus,select:focus{transform:scale(1.012)}
+nav.tabs.pressing #dockPill{
+  background:linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,.22));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 12px rgba(255,255,255,.18), 0 8px 22px rgba(0,0,0,.38);
+}
+/* ===== v2.11：すりガラス調（屈折はやめてマットなぼかしに統一） ===== */
+#gl{display:none}
+.card, nav.tabs, header{
+  -webkit-backdrop-filter:blur(22px) saturate(1.55);
+  backdrop-filter:blur(22px) saturate(1.55);
+}
 </style>
 </head>
 <body>
@@ -314,7 +324,7 @@ input:focus,select:focus{transform:scale(1.012)}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.10.0";
+const APP_VERSION = "2.11.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -571,8 +581,24 @@ function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); }
 function movePill(btn){
   const pill = document.getElementById("dockPill");
   if(!pill || !btn) return;
-  pill.style.left = btn.offsetLeft + "px";
-  pill.style.width = btn.offsetWidth + "px";
+  const curL = pill.offsetLeft, curW = pill.offsetWidth;
+  const tL = btn.offsetLeft, tW = btn.offsetWidth;
+  const dist = Math.abs((tL + tW / 2) - (curL + curW / 2));
+  if(curW > 0 && dist > tW * 1.2){
+    /* 離れたタブへは一度ビヨンと伸びてから収まる */
+    const from = Math.min(curL, tL), to = Math.max(curL + curW, tL + tW);
+    pill.style.transition = "left .18s ease-out, width .18s ease-out, transform .3s";
+    pill.style.left = from + "px";
+    pill.style.width = (to - from) + "px";
+    setTimeout(()=>{
+      pill.style.transition = "";
+      pill.style.left = tL + "px";
+      pill.style.width = tW + "px";
+    }, 185);
+  } else {
+    pill.style.left = tL + "px";
+    pill.style.width = tW + "px";
+  }
 }
 document.querySelectorAll("nav.tabs button").forEach(btn=>{
   btn.addEventListener("click", ()=>{
@@ -599,16 +625,18 @@ window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs 
   }
   function preview(btn){
     if(window.__lensTo) window.__lensTo(btn);
+    document.querySelector("nav.tabs").classList.add("pressing");
     const pill = document.getElementById("dockPill");
     if(pill){
-      pill.style.left = btn.offsetLeft + "px";
-      pill.style.width = btn.offsetWidth + "px";
+      pill.style.left = (btn.offsetLeft - btn.offsetWidth * 0.06) + "px";
+      pill.style.width = (btn.offsetWidth * 1.12) + "px";
       pill.style.transform = "scale(1.3)";
     }
   }
   function endPreview(){
     if(window.__lensOff) window.__lensOff();
     document.querySelector("nav.tabs").classList.remove("dragging");
+    document.querySelector("nav.tabs").classList.remove("pressing");
     const pill = document.getElementById("dockPill");
     if(pill) pill.style.transform = "";
   }
@@ -769,6 +797,7 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
 
 /* ===== WebGL 本物屈折（Liquid Glass）: 背景シーンを描き、ガラス面の内側だけ屈折＋反射させる ===== */
 (function initGL(){
+  return; /* すりガラス方針に切替：WebGL屈折は無効化 */
   const cv = document.getElementById("gl");
   let gl = null;
   try{ gl = cv.getContext("webgl", {antialias:false, alpha:false}) || cv.getContext("experimental-webgl"); }catch(e){}
