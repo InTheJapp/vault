@@ -362,6 +362,15 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
       </div>
     </div>
     <div class="card">
+      <h2>アプリの更新</h2>
+      <p class="note">現在のバージョン：<b id="verLabel2"></b>（新版が出ると自動で更新されます）</p>
+      <div class="row">
+        <button class="btn sub" id="checkUpdateBtn">更新を確認</button>
+        <button class="btn sub" id="forceUpdateBtn">強制更新</button>
+      </div>
+      <p class="note" id="updateMsg">強制更新はキャッシュを消して最新版を読み込み直します（データは消えません）。</p>
+    </div>
+    <div class="card">
       <h2>データのバックアップ</h2>
       <div class="row">
         <button class="btn sub" id="exportBtn">書き出す（JSON）</button>
@@ -404,7 +413,7 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.16.0";
+const APP_VERSION = "2.17.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -1155,23 +1164,61 @@ async function pullSync(){
   renderAuth();
 })();
 
-/* 自動アップデート（PhysiQ/DroPng方式）：version.json を定期確認し、新版があれば自動リロード */
+/* 自動アップデート（PhysiQ/DroPng方式）：version.json を定期確認し、新版があればキャッシュを消して自動リロード */
+async function clearAppCaches(){
+  try{
+    if("serviceWorker" in navigator){
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r=>r.unregister()));
+    }
+    if("caches" in window){
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k=>caches.delete(k)));
+    }
+  }catch(e){}
+}
+async function applyUpdate(){
+  await clearAppCaches();
+  location.reload();
+}
 (function(){
-  function check(){
-    fetch("./version.json", {cache:"no-store"}).then(r=>r.json()).then(v=>{
+  const msg = document.getElementById("updateMsg");
+  function check(manual){
+    return fetch("./version.json", {cache:"no-store"}).then(r=>r.json()).then(v=>{
       if(v && v.version && v.version !== APP_VERSION){
-        if(sessionStorage.getItem("sp_reloaded_for") === v.version) return;
+        if(sessionStorage.getItem("sp_reloaded_for") === v.version) return false;
         sessionStorage.setItem("sp_reloaded_for", v.version);
-        location.reload();
+        if(msg) msg.textContent = "新しいバージョン " + v.version + " に更新しています…";
+        applyUpdate();
+        return true;
       }
-    }).catch(()=>{});
+      if(manual && msg) msg.textContent = "最新版です（ver " + APP_VERSION + "）。";
+      return false;
+    }).catch(()=>{ if(manual && msg) msg.textContent = "更新を確認できませんでした（通信環境を確認してください）。"; return false; });
   }
-  check();
-  setInterval(check, 20*60*1000);
-  document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) check(); });
+  check(false);
+  setInterval(()=>check(false), 20*60*1000);
+  document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) check(false); });
   if("serviceWorker" in navigator){
     navigator.serviceWorker.register("./sw.js").catch(()=>{});
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", ()=>{
+      if(refreshing) return; refreshing = true; location.reload();
+    });
   }
+  const v2 = document.getElementById("verLabel2");
+  if(v2) v2.textContent = APP_VERSION;
+  const cb = document.getElementById("checkUpdateBtn");
+  if(cb) cb.addEventListener("click", ()=>{ if(msg) msg.textContent = "確認しています…"; check(true); });
+  const fb = document.getElementById("forceUpdateBtn");
+  if(fb) fb.addEventListener("click", async ()=>{
+    if(msg) msg.textContent = "キャッシュを消して最新版を読み込み直しています…";
+    sessionStorage.removeItem("sp_reloaded_for");
+    await clearAppCaches();
+    const u = new URL(location.href);
+    u.searchParams.set("v", Date.now());
+    location.replace(u.toString());
+  });
 })();
 </script>
 </body>
