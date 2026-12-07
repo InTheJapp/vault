@@ -195,6 +195,14 @@ nav.tabs.pressing #dockPill{
 #segPill{transition:left .3s ease, width .3s ease, background .25s}
 input,select{transition:border-color .2s, box-shadow .2s}
 input:focus,select:focus{transform:none}
+/* ===== v2.12.1：タブバーを左右対称に（等幅3分割・他は変更なし） ===== */
+nav.tabs{width:min(520px, calc(100% - 32px))}
+nav.tabs button{flex:1;text-align:center;padding:9px 0}
+/* ===== iOS準拠モーション：控えめで歪まないバネ（タブバー） ===== */
+#dockPill{transition:left .45s cubic-bezier(.32,.72,.24,1), width .45s cubic-bezier(.32,.72,.24,1), transform .35s cubic-bezier(.32,.72,.24,1)}
+nav.tabs.dragging #dockPill{transition:none}
+nav.tabs button{transition:transform .25s cubic-bezier(.32,.72,.24,1), color .25s}
+nav.tabs button:active{transform:scale(.97)}
 /* ===== v2.11：すりガラス調（屈折はやめてマットなぼかしに統一） ===== */
 #gl{display:none}
 .card, nav.tabs, header{
@@ -335,7 +343,7 @@ input:focus,select:focus{transform:none}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.12.0";
+const APP_VERSION = "2.12.2";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -592,24 +600,8 @@ function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); }
 function movePill(btn){
   const pill = document.getElementById("dockPill");
   if(!pill || !btn) return;
-  const curL = pill.offsetLeft, curW = pill.offsetWidth;
-  const tL = btn.offsetLeft, tW = btn.offsetWidth;
-  const dist = Math.abs((tL + tW / 2) - (curL + curW / 2));
-  if(curW > 0 && dist > tW * 1.2){
-    /* 離れたタブへは一度ビヨンと伸びてから収まる */
-    const from = Math.min(curL, tL), to = Math.max(curL + curW, tL + tW);
-    pill.style.transition = "left .18s ease-out, width .18s ease-out, transform .3s";
-    pill.style.left = from + "px";
-    pill.style.width = (to - from) + "px";
-    setTimeout(()=>{
-      pill.style.transition = "";
-      pill.style.left = tL + "px";
-      pill.style.width = tW + "px";
-    }, 185);
-  } else {
-    pill.style.left = tL + "px";
-    pill.style.width = tW + "px";
-  }
+  pill.style.left = btn.offsetLeft + "px";
+  pill.style.width = btn.offsetWidth + "px";
 }
 document.querySelectorAll("nav.tabs button").forEach(btn=>{
   btn.addEventListener("click", ()=>{
@@ -639,9 +631,9 @@ window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs 
     document.querySelector("nav.tabs").classList.add("pressing");
     const pill = document.getElementById("dockPill");
     if(pill){
-      pill.style.left = (btn.offsetLeft - btn.offsetWidth * 0.06) + "px";
-      pill.style.width = (btn.offsetWidth * 1.12) + "px";
-      pill.style.transform = "scale(1.3)";
+      pill.style.left = btn.offsetLeft + "px";
+      pill.style.width = btn.offsetWidth + "px";
+      pill.style.transform = "scale(1.08)";
     }
   }
   function endPreview(){
