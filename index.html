@@ -262,7 +262,7 @@ body.gl-on .card, body.gl-on header, body.gl-on nav.tabs{
 
 <script>
 "use strict";
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.5.1";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -753,12 +753,9 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     gl.uniform4fv(uPanels, arr);
     gl.uniform1f(uCount, n);
   }
-  let last = 0;
   function loop(ts){
     requestAnimationFrame(loop);
     if(document.hidden) return;
-    if(ts - last < 33) return;
-    last = ts;
     collect();
     gl.uniform2f(uRes, cv.width, cv.height);
     gl.uniform1f(uDpr, DPR);
