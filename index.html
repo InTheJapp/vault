@@ -225,6 +225,23 @@ body.gl-on nav.tabs{
   <!-- 設定 -->
   <section class="page" id="page-settings">
     <div class="card">
+      <h2>アカウント同期</h2>
+      <div id="authOut">
+        <p class="note">メールアドレスにログインリンクを送ります。同じアカウントで開いた端末同士で、残高・収支・目標が自動で同期されます。</p>
+        <input type="email" id="authEmail" placeholder="メールアドレス" style="width:100%">
+        <button class="btn sub" id="authSend" style="width:100%;margin-top:10px">ログインリンクを送る</button>
+        <p class="note" id="authMsg"></p>
+      </div>
+      <div id="authIn" style="display:none">
+        <p>ログイン中： <b id="authUser"></b></p>
+        <p class="note" id="syncStatus">同期： —</p>
+        <div class="row">
+          <button class="btn sub" id="syncNow">今すぐ同期</button>
+          <button class="btn danger" id="authOutBtn">ログアウト</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
       <h2>データのバックアップ</h2>
       <div class="row">
         <button class="btn sub" id="exportBtn">書き出す（JSON）</button>
@@ -260,9 +277,11 @@ body.gl-on nav.tabs{
   <button data-page="settings">設定</button>
 </nav>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 "use strict";
-const APP_VERSION = "2.7.0";
+var sb = null, sbUser = null, syncTimer = null;
+const APP_VERSION = "2.9.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -294,7 +313,11 @@ function load(){
   }catch(e){}
   return { goals: DEFAULT_GOALS.slice(), balances: SEED_BALANCES.slice(), txs: [] };
 }
-function save(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function save(){
+  localStorage.setItem(LS_KEY, JSON.stringify(state));
+  localStorage.setItem(LS_KEY + "-savedat", String(Date.now()));
+  queueSync();
+}
 function yen(n){ return "¥" + Math.round(n).toLocaleString("ja-JP"); }
 function todayStr(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function sortedBalances(){ return state.balances.slice().sort((a,b)=> a.date<b.date?-1:1); }
@@ -520,6 +543,7 @@ function movePill(btn){
 }
 document.querySelectorAll("nav.tabs button").forEach(btn=>{
   btn.addEventListener("click", ()=>{
+    if(window.__suppressTabClick){ window.__suppressTabClick = false; return; }
     document.querySelectorAll("nav.tabs button").forEach(b=>b.classList.remove("on"));
     btn.classList.add("on");
     movePill(btn);
@@ -532,6 +556,57 @@ document.querySelectorAll("nav.tabs button").forEach(btn=>{
   });
 });
 window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs button.on")));
+
+/* タブのプレス＆ドラッグ選択（本家iOS風：押して滑らせて、離した先のタブが選ばれる） */
+(function tabGestures(){
+  let pressBtn = null;
+  function btnAt(x, y){
+    const el = document.elementFromPoint(x, y);
+    return el && el.closest ? el.closest("nav.tabs button") : null;
+  }
+  function preview(btn){
+    if(window.__lensTo) window.__lensTo(btn);
+    const pill = document.getElementById("dockPill");
+    if(pill){
+      pill.style.left = btn.offsetLeft + "px";
+      pill.style.width = btn.offsetWidth + "px";
+      pill.style.transform = "scale(1.3)";
+    }
+  }
+  function endPreview(){
+    if(window.__lensOff) window.__lensOff();
+    const pill = document.getElementById("dockPill");
+    if(pill) pill.style.transform = "";
+  }
+  document.querySelectorAll("nav.tabs button").forEach(btn=>{
+    btn.addEventListener("pointerdown", e=>{
+      pressBtn = btn;
+      try{ btn.setPointerCapture(e.pointerId); }catch(err){}
+      preview(btn);
+    });
+    btn.addEventListener("pointermove", e=>{
+      if(!pressBtn) return;
+      const over = btnAt(e.clientX, e.clientY);
+      if(over) preview(over);
+    });
+    btn.addEventListener("pointerup", e=>{
+      if(!pressBtn) return;
+      const over = btnAt(e.clientX, e.clientY);
+      const from = pressBtn;
+      pressBtn = null;
+      endPreview();
+      if(over && over !== from){
+        window.__suppressTabClick = true;
+        over.click();
+      } else if(over === from){
+        /* 同じタブで離した場合は通常のclickに任せる */
+      } else {
+        movePill(document.querySelector("nav.tabs button.on"));
+      }
+    });
+    btn.addEventListener("pointercancel", ()=>{ pressBtn = null; endPreview(); });
+  });
+})();
 
 /* 残高フォーム */
 document.getElementById("balDate").value = todayStr();
@@ -667,6 +742,9 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     "  col += vec3(0.08, 0.35, 0.85) * exp(-pow(distance(p, bl) / (u_res.y * 0.40), 2.0)) * 0.85;",
     "  vec2 pu = vec2(u_res.x * (0.38 + 0.06 * sin(t * 0.07)), u_res.y * (0.92 + 0.03 * cos(t * 0.12)));",
     "  col += vec3(0.38, 0.14, 0.66) * exp(-pow(distance(p, pu) / (u_res.y * 0.36), 2.0)) * 0.70;",
+    "  vec2 gf = abs(fract(p / 30.0) - 0.5);",
+    "  float grid = smoothstep(0.470, 0.5, max(gf.x, gf.y));",
+    "  col += vec3(0.050, 0.065, 0.085) * grid;",
     "  return col;",
     "}",
     "float sdBox(vec2 p, vec2 c, vec2 b, float r){",
@@ -689,7 +767,8 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     "      float dx = sdBox(p + vec2(ex, 0.0), c, r.zw * 0.5, rad) - sdBox(p - vec2(ex, 0.0), c, r.zw * 0.5, rad);",
     "      float dy = sdBox(p + vec2(0.0, ex), c, r.zw * 0.5, rad) - sdBox(p - vec2(0.0, ex), c, r.zw * 0.5, rad);",
     "      vec2 n = normalize(vec2(dx, dy) + vec2(0.0001));",
-    "      vec3 refr = scene(p + n * bend * 26.0 * u_dpr);",
+    "      vec2 off = n * bend * 38.0 * u_dpr;",
+    "      vec3 refr = vec3(scene(p + off * 1.07).r, scene(p + off).g, scene(p + off * 0.93).b);",
     "      float tp = 7.0 * u_dpr;",
     "      vec3 soft = (scene(p + vec2(tp, 0.0)) + scene(p - vec2(tp, 0.0)) + scene(p + vec2(0.0, tp)) + scene(p - vec2(0.0, tp))) * 0.25;",
     "      vec3 gcol = mix(soft, refr, 0.35 + 0.65 * bend);",
@@ -710,12 +789,13 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     "      float t = ld / u_lens.z;",
     "      float h = sqrt(max(0.0, 1.0 - t * t));",
     "      vec2 dir = t > 0.001 ? q / ld : vec2(0.0);",
-    "      vec3 refr = scene(p - dir * (1.0 - h) * 22.0 * u_dpr);",
+    "      vec2 lo = -dir * (1.0 - h) * 42.0 * u_dpr;",
+    "      vec3 refr = vec3(scene(p + lo * 1.07).r, scene(p + lo).g, scene(p + lo * 0.93).b);",
     "      float tp2 = 5.0 * u_dpr;",
     "      vec3 soft = (scene(p + vec2(tp2, 0.0)) + scene(p - vec2(tp2, 0.0)) + scene(p + vec2(0.0, tp2)) + scene(p - vec2(0.0, tp2))) * 0.25;",
     "      vec3 lcol = mix(soft, refr, 0.45);",
     "      lcol = mix(lcol, vec3(1.0), 0.10);",
-    "      float rim = exp((ld - u_lens.z) / u_dpr * 0.30) * 0.5;",
+    "      float rim = exp((ld - u_lens.z) / u_dpr * 0.30) * 0.85;",
     "      lcol += vec3(1.0) * rim;",
     "      float mask = smoothstep(0.0, -5.0 * u_dpr, ld - u_lens.z);",
     "      col = mix(col, lcol, mask);",
@@ -772,23 +852,15 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     gl.uniform4fv(uPanels, arr);
     gl.uniform1f(uCount, n);
   }
-  /* 長押しレンズ：押したタブの真下にドーム型レンズが膨らむ */
+  /* 長押しレンズ：押したタブの真下にドーム型レンズが膨らむ（操作は tabGestures 側から） */
   let lensCX = 0, lensCY = 0, lensR = 0, lensTarget = 0;
-  document.querySelectorAll(".tabs button").forEach(btn=>{
-    btn.addEventListener("pointerdown", ()=>{
-      const r = btn.getBoundingClientRect();
-      lensCX = r.left + r.width / 2;
-      lensCY = r.top + r.height / 2;
-      lensTarget = Math.max(r.width, r.height) * 0.95;
-      const pill = document.getElementById("dockPill");
-      if(pill) pill.style.transform = "scale(1.3)";
-    });
-    ["pointerup","pointercancel","pointerleave"].forEach(ev=>btn.addEventListener(ev, ()=>{
-      lensTarget = 0;
-      const pill = document.getElementById("dockPill");
-      if(pill) pill.style.transform = "";
-    }));
-  });
+  window.__lensTo = function(btn){
+    const r = btn.getBoundingClientRect();
+    lensCX = r.left + r.width / 2;
+    lensCY = r.top + r.height / 2;
+    lensTarget = Math.max(r.width, r.height) * 0.95;
+  };
+  window.__lensOff = function(){ lensTarget = 0; };
   function loop(ts){
     requestAnimationFrame(loop);
     if(document.hidden) return;
@@ -803,6 +875,97 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
   }
   document.body.classList.add("gl-on");
   requestAnimationFrame(loop);
+})();
+
+/* ===== アカウント同期（Supabase メールリンク認証） ===== */
+function queueSync(){
+  if(!sbUser) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(pushSync, 1500);
+}
+function syncStatusMsg(t){
+  const el = document.getElementById("syncStatus");
+  if(el) el.textContent = "同期： " + t;
+}
+function renderAuth(){
+  const out = document.getElementById("authOut"), inn = document.getElementById("authIn");
+  if(!out || !inn) return;
+  if(!sb){
+    out.style.display = "block"; inn.style.display = "none";
+    const m = document.getElementById("authMsg");
+    if(m) m.textContent = "同期はオンライン接続時に読み込まれます（オフラインでは使えません）";
+    return;
+  }
+  if(sbUser){
+    out.style.display = "none"; inn.style.display = "block";
+    document.getElementById("authUser").textContent = sbUser.email || "";
+  } else {
+    out.style.display = "block"; inn.style.display = "none";
+  }
+}
+async function pushSync(){
+  if(!sb || !sbUser) return;
+  syncStatusMsg("送信中…");
+  const { error } = await sb.from("planner_states").upsert({
+    user_id: sbUser.id, data: state, updated_at: new Date().toISOString()
+  });
+  syncStatusMsg(error ? "失敗しました（通信環境を確認してください）" : "完了 " + new Date().toLocaleTimeString("ja-JP"));
+}
+async function pullSync(){
+  if(!sb || !sbUser) return;
+  syncStatusMsg("確認中…");
+  const { data, error } = await sb.from("planner_states").select("data, updated_at").eq("user_id", sbUser.id).maybeSingle();
+  if(error){ syncStatusMsg("受信に失敗しました"); return; }
+  if(!data){ await pushSync(); return; }
+  const remoteAt = new Date(data.updated_at).getTime();
+  const localAt = +(localStorage.getItem(LS_KEY + "-savedat") || 0);
+  if(remoteAt > localAt && data.data && data.data.goals){
+    state = data.data;
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    localStorage.setItem(LS_KEY + "-savedat", String(remoteAt));
+    renderAll();
+    syncStatusMsg("クラウドの最新データを読み込みました");
+  } else {
+    await pushSync();
+  }
+}
+(function initSync(){
+  try{
+    if(window.supabase) sb = window.supabase.createClient(
+      "https://duzzsxzqeihvsmcnktjm.supabase.co",
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1enpzeHpxZWlodnNtY25rdGptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0NjY1NjQsImV4cCI6MjExMjA0MjU2NH0.Q3wckW_3Q81vmLqFxk76ycj2ubBhCGXYXagMDoLLDNM"
+    );
+  }catch(e){ sb = null; }
+  if(!sb){ renderAuth(); return; }
+  sb.auth.getSession().then(({ data })=>{
+    sbUser = data.session ? data.session.user : null;
+    renderAuth();
+    if(sbUser) pullSync();
+  });
+  sb.auth.onAuthStateChange((_e, session)=>{
+    sbUser = session ? session.user : null;
+    renderAuth();
+    if(sbUser) pullSync();
+  });
+  const sendBtn = document.getElementById("authSend");
+  if(sendBtn) sendBtn.onclick = async ()=>{
+    const email = document.getElementById("authEmail").value.trim();
+    const msg = document.getElementById("authMsg");
+    if(!email){ msg.textContent = "メールアドレスを入力してください"; return; }
+    msg.textContent = "送信中…";
+    const { error } = await sb.auth.signInWithOtp({
+      email: email,
+      options: { emailRedirectTo: location.origin + location.pathname }
+    });
+    msg.textContent = error
+      ? "送信に失敗しました。アドレスを確認してください"
+      : "メールを送りました。届いたリンクを、このアプリを開くブラウザで開くとログインできます";
+  };
+  const outBtn = document.getElementById("authOutBtn");
+  if(outBtn) outBtn.onclick = async ()=>{ await sb.auth.signOut(); sbUser = null; renderAuth(); };
+  const nowBtn = document.getElementById("syncNow");
+  if(nowBtn) nowBtn.onclick = ()=>pullSync();
+  renderAuth();
 })();
 
 /* 自動アップデート（PhysiQ/DroPng方式）：version.json を定期確認し、新版があれば自動リロード */
