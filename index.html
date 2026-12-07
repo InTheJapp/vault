@@ -119,6 +119,13 @@ nav.tabs button.on{background:transparent;box-shadow:none;color:#fff}
 input,select{transition:transform .16s cubic-bezier(.34,1.8,.5,1), box-shadow .2s}
 input:active,select:active{transform:scale(.99)}
 @media (prefers-reduced-motion: reduce){ *{animation-duration:.01s !important;transition-duration:.01s !important} }
+/* ===== v2.3：カラフル復活＋A型仕様（桁揃え・整列きっちり） ===== */
+.bg-fx .b1,.bg-fx .b2{opacity:.85}
+.bg-fx .b3{opacity:.6}
+.big-balance, td.amt, .goal-meta, .msum .val, .diff, .goal-target{font-variant-numeric:tabular-nums}
+.goal-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;box-shadow:0 0 8px rgba(255,255,255,.35)}
+.bar>i{box-shadow:0 0 10px rgba(255,255,255,.22)}
+td.amt{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -231,9 +238,10 @@ input:active,select:active{transform:scale(.99)}
 
 <script>
 "use strict";
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.3.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
+const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
 const DEFAULT_GOALS = [
   {name:"カメラ一式（α7III＋レンズ）", target:240000},
   {name:"中免（普通二輪免許）", target:115000},
@@ -316,21 +324,24 @@ function renderHome(){
   let pool = Math.max(0, cur - RESERVE);
   const list = document.getElementById("goalList");
   list.innerHTML = "";
-  state.goals.forEach((g)=>{
+  state.goals.forEach((g, gi)=>{
+    const color = GOAL_COLORS[gi % GOAL_COLORS.length];
     const allocated = Math.min(pool, g.target); pool -= allocated;
     const remain = g.target - allocated;
     const pct = g.target>0 ? Math.min(100, allocated/g.target*100) : 0;
     const div = document.createElement("div");
     div.className = "goal" + (remain<=0 ? " done" : "");
     div.innerHTML =
-      '<div class="goal-head"><div class="goal-name"></div><div class="goal-target">目標 '+yen(g.target)+'</div></div>'+
+      '<div class="goal-head"><div><span class="goal-dot"></span><span class="goal-name"></span></div><div class="goal-target">目標 '+yen(g.target)+'</div></div>'+
       '<div class="bar"><i style="width:0%"></i></div>'+
       '<div class="goal-meta"><span>'+pct.toFixed(1)+'%（'+yen(allocated)+'）</span>'+
       (remain>0 ? '<span class="remain">あと '+yen(remain)+'</span>' : '<span class="remain" style="color:var(--accent)">到達！</span>')+
       '</div>' + (remain>0 ? '<div class="eta">'+etaText(remain)+'</div>' : '');
     div.querySelector(".goal-name").textContent = g.name;
+    div.querySelector(".goal-dot").style.background = color;
     list.appendChild(div);
     const fill = div.querySelector(".bar>i");
+    fill.style.background = "linear-gradient(90deg," + color + "99," + color + ")";
     requestAnimationFrame(()=>requestAnimationFrame(()=>{ fill.style.width = pct + "%"; }));
   });
 }
