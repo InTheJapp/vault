@@ -126,6 +126,20 @@ input:active,select:active{transform:scale(.99)}
 .goal-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;box-shadow:0 0 8px rgba(255,255,255,.35)}
 .bar>i{box-shadow:0 0 10px rgba(255,255,255,.22)}
 td.amt{font-variant-numeric:tabular-nums}
+/* ===== v2.4：残りの箇所にもアニメーション全部盛り ===== */
+header{animation:rise .5s cubic-bezier(.22,1.25,.36,1) both}
+.seg{position:relative}
+#segPill{position:absolute;top:3px;bottom:3px;border-radius:8px;z-index:0;transition:left .38s cubic-bezier(.34,1.45,.4,1), width .38s cubic-bezier(.34,1.45,.4,1), background .3s}
+.seg button{position:relative;z-index:1;transition:color .25s}
+.seg button.on-in,.seg button.on-out{background:transparent;color:#fff}
+.month-nav button{transition:transform .15s cubic-bezier(.34,1.8,.5,1)}
+.month-nav button:active{transform:scale(.9)}
+@keyframes slideFromR{from{opacity:0;transform:translateX(22px)}to{opacity:1;transform:none}}
+@keyframes slideFromL{from{opacity:0;transform:translateX(-22px)}to{opacity:1;transform:none}}
+.slide-r{animation:slideFromR .32s ease both}
+.slide-l{animation:slideFromL .32s ease both}
+.del{transition:transform .15s}
+.del:active{transform:scale(1.35)}
 </style>
 </head>
 <body>
@@ -172,17 +186,19 @@ td.amt{font-variant-numeric:tabular-nums}
       <h2>収支を記録</h2>
       <form class="entry" id="txForm">
         <div class="seg wide" id="txSeg">
+          <span id="segPill"></span>
           <button type="button" id="segOut" class="on-out">支出</button>
           <button type="button" id="segIn">収入</button>
         </div>
         <input type="date" id="txDate" required>
         <input type="number" id="txAmount" inputmode="numeric" placeholder="金額（円）" required>
-        <select id="txCat" class="wide"></select>
+        <input type="text" id="txCat" class="wide" list="catList" placeholder="カテゴリ（自由入力OK）">
+        <datalist id="catList"></datalist>
         <input type="text" id="txMemo" class="wide" placeholder="メモ（任意）">
         <button class="btn wide" type="submit">追加する</button>
       </form>
     </div>
-    <div class="card">
+    <div class="card" id="bookCard2">
       <div class="month-nav">
         <button id="prevMonth">‹ 前月</button>
         <div class="m" id="monthLabel"></div>
@@ -238,7 +254,7 @@ td.amt{font-variant-numeric:tabular-nums}
 
 <script>
 "use strict";
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.4.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -376,11 +392,27 @@ function drawChart(b){
 }
 
 function renderCats(){
-  const sel = document.getElementById("txCat");
-  sel.innerHTML = "";
-  (txType==="in" ? CATS_IN : CATS_OUT).forEach(c=>{
-    const o = document.createElement("option"); o.value = c; o.textContent = c; sel.appendChild(o);
+  const dl = document.getElementById("catList");
+  dl.innerHTML = "";
+  const used = state.txs.filter(t=>t.type===txType).map(t=>t.cat);
+  const cats = Array.from(new Set((txType==="in" ? CATS_IN : CATS_OUT).concat(used)));
+  cats.forEach(c=>{
+    const o = document.createElement("option"); o.value = c; dl.appendChild(o);
   });
+  const input = document.getElementById("txCat");
+  if(cats.indexOf(input.value) === -1) input.value = cats[0] || "";
+}
+function animMoney(el, to){
+  const from = parseInt(el.dataset.v || "0", 10);
+  function fmt(v){ return (v<0 ? "−" : "") + yen(Math.abs(v)); }
+  if(from === to){ el.textContent = fmt(to); el.dataset.v = to; return; }
+  const t0 = performance.now(), dur = 550;
+  function step(t){
+    const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(Math.round(from + (to - from) * e));
+    if(p < 1) requestAnimationFrame(step); else el.dataset.v = to;
+  }
+  requestAnimationFrame(step);
 }
 function renderBook(){
   document.getElementById("monthLabel").textContent = viewMonth.replace("-", "年") + "月";
@@ -406,11 +438,11 @@ function renderBook(){
     body.appendChild(tr);
   });
   document.getElementById("txEmpty").style.display = txs.length? "none":"block";
-  document.getElementById("sumIn").textContent = yen(si);
-  document.getElementById("sumOut").textContent = yen(so);
+  animMoney(document.getElementById("sumIn"), si);
+  animMoney(document.getElementById("sumOut"), so);
   const net = si - so;
   const netEl = document.getElementById("sumNet");
-  netEl.textContent = (net<0?"−":"") + yen(Math.abs(net));
+  animMoney(netEl, net);
   netEl.style.color = net>0? "var(--accent)" : net<0? "var(--red)" : "var(--text)";
 }
 
@@ -420,6 +452,8 @@ function renderGoalEdit(){
   state.goals.forEach((g,i)=>{
     const row = document.createElement("div");
     row.className = "row"; row.style.marginBottom = "8px"; row.style.alignItems = "center";
+    row.style.animation = "rise .45s cubic-bezier(.22,1.25,.36,1) both";
+    row.style.animationDelay = (i*0.06) + "s";
     const label = document.createElement("div");
     label.textContent = (i+1) + ". " + g.name + "（" + yen(g.target) + "）";
     label.style.fontSize = "14px";
@@ -448,6 +482,7 @@ document.querySelectorAll("nav.tabs button").forEach(btn=>{
     const page = document.getElementById("page-"+btn.dataset.page);
     page.classList.add("on");
     if(btn.dataset.page === "home") renderHome();
+    if(btn.dataset.page === "book") requestAnimationFrame(()=>moveSegPill());
     window.scrollTo(0,0);
   });
 });
@@ -468,10 +503,19 @@ document.getElementById("balanceForm").addEventListener("submit", (e)=>{
 });
 
 /* 収支フォーム */
+function moveSegPill(){
+  const pill = document.getElementById("segPill");
+  const btn = document.getElementById(txType==="in" ? "segIn" : "segOut");
+  if(!pill || !btn) return;
+  pill.style.left = btn.offsetLeft + "px";
+  pill.style.width = btn.offsetWidth + "px";
+  pill.style.background = txType==="in" ? "rgba(53,199,89,.85)" : "rgba(255,81,71,.85)";
+}
 function setTxType(t){
   txType = t;
   document.getElementById("segIn").className = t==="in" ? "on-in" : "";
   document.getElementById("segOut").className = t==="out" ? "on-out" : "";
+  moveSegPill();
   renderCats();
 }
 document.getElementById("segIn").addEventListener("click", ()=>setTxType("in"));
@@ -484,7 +528,7 @@ document.getElementById("txForm").addEventListener("submit", (e)=>{
   if(!date || isNaN(amount) || amount<=0) return;
   state.txs.push({ id: Date.now()+"-"+Math.random().toString(36).slice(2,7),
     date, type: txType, amount,
-    cat: document.getElementById("txCat").value,
+    cat: document.getElementById("txCat").value.trim() || "その他",
     memo: document.getElementById("txMemo").value.trim() });
   save();
   viewMonth = date.slice(0,7);
@@ -499,6 +543,9 @@ function shiftMonth(d){
   const dt = new Date(parts[0], parts[1]-1+d, 1);
   viewMonth = dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0");
   renderBook();
+  const card = document.getElementById("bookCard2");
+  card.classList.remove("slide-r","slide-l"); void card.offsetWidth;
+  card.classList.add(d>0 ? "slide-r" : "slide-l");
 }
 document.getElementById("prevMonth").addEventListener("click", ()=>shiftMonth(-1));
 document.getElementById("nextMonth").addEventListener("click", ()=>shiftMonth(1));
