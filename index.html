@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>貯金プランナー</title>
+<title>Vault</title>
 <meta name="theme-color" content="#070a12">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="貯金プランナー">
+<meta name="apple-mobile-web-app-title" content="Vault">
 <style>
 :root{
   --bg:#070a12; --card:rgba(255,255,255,.08); --card2:rgba(255,255,255,.10); --line:rgba(255,255,255,.16);
@@ -239,7 +239,7 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
   </defs>
 </svg>
 <header>
-  <h1>💰 貯金プランナー</h1>
+  <h1><img src="./icon-192.png" alt="" style="width:30px;height:30px;border-radius:8px;vertical-align:-7px;margin-right:8px">Vault</h1>
   <div class="ver">独立版 ver <span id="verLabel"></span> ／ データはこの端末に保存されます</div>
 </header>
 <main>
@@ -368,7 +368,7 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
   </section>
 </main>
 
-<div style="text-align:center;color:var(--sub);font-size:11px;margin-top:6px">貯金プランナー ver <span id="footVer"></span></div>
+<div style="text-align:center;color:var(--sub);font-size:11px;margin-top:6px">Vault ver <span id="footVer"></span></div>
 
 <nav class="tabs">
   <span id="tabIndicator"></span>
@@ -384,7 +384,7 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.14.0";
+const APP_VERSION = "2.15.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
