@@ -113,7 +113,7 @@ nav.tabs button.on{background:linear-gradient(135deg, rgba(255,255,255,.35), rgb
 #txBody tr{animation:rowIn .35s ease both}
 @keyframes rowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .msum>div{animation:rise .5s both}
-#dockPill{position:absolute;top:5px;bottom:5px;border-radius:99px;background:linear-gradient(135deg, rgba(255,255,255,.40), rgba(255,255,255,.14));box-shadow:inset 0 1px 0 rgba(255,255,255,.65), 0 4px 14px rgba(0,0,0,.30);transition:left .40s cubic-bezier(.34,1.45,.4,1), width .40s cubic-bezier(.34,1.45,.4,1);z-index:0}
+#dockPill{position:absolute;top:5px;bottom:5px;border-radius:99px;background:linear-gradient(135deg, rgba(255,255,255,.40), rgba(255,255,255,.14));box-shadow:inset 0 1px 0 rgba(255,255,255,.65), 0 4px 14px rgba(0,0,0,.30);transition:left .40s cubic-bezier(.34,1.45,.4,1), width .40s cubic-bezier(.34,1.45,.4,1), transform .32s cubic-bezier(.34,1.6,.4,1);z-index:0}
 nav.tabs button{position:relative;z-index:1}
 nav.tabs button.on{background:transparent;box-shadow:none;color:#fff}
 input,select{transition:transform .16s cubic-bezier(.34,1.8,.5,1), box-shadow .2s}
@@ -262,7 +262,7 @@ body.gl-on nav.tabs{
 
 <script>
 "use strict";
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.7.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -655,6 +655,7 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     "precision highp float;",
     "uniform vec2 u_res; uniform float u_time; uniform float u_dpr;",
     "uniform vec4 u_panels[10]; uniform float u_count;",
+    "uniform vec3 u_lens;",
     "vec3 scene(vec2 p){",
     "  vec2 uv = p / u_res;",
     "  vec3 col = vec3(0.020, 0.030, 0.058);",
@@ -702,6 +703,24 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     "      col = mix(col, gcol, mask);",
     "    }",
     "  }",
+    "  if(u_lens.z > 0.5){",
+    "    vec2 q = p - u_lens.xy;",
+    "    float ld = length(q);",
+    "    if(ld < u_lens.z){",
+    "      float t = ld / u_lens.z;",
+    "      float h = sqrt(max(0.0, 1.0 - t * t));",
+    "      vec2 dir = t > 0.001 ? q / ld : vec2(0.0);",
+    "      vec3 refr = scene(p - dir * (1.0 - h) * 22.0 * u_dpr);",
+    "      float tp2 = 5.0 * u_dpr;",
+    "      vec3 soft = (scene(p + vec2(tp2, 0.0)) + scene(p - vec2(tp2, 0.0)) + scene(p + vec2(0.0, tp2)) + scene(p - vec2(0.0, tp2))) * 0.25;",
+    "      vec3 lcol = mix(soft, refr, 0.45);",
+    "      lcol = mix(lcol, vec3(1.0), 0.10);",
+    "      float rim = exp((ld - u_lens.z) / u_dpr * 0.30) * 0.5;",
+    "      lcol += vec3(1.0) * rim;",
+    "      float mask = smoothstep(0.0, -5.0 * u_dpr, ld - u_lens.z);",
+    "      col = mix(col, lcol, mask);",
+    "    }",
+    "  }",
     "  gl_FragColor = vec4(col, 1.0);",
     "}"
   ].join("\n");
@@ -727,7 +746,8 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
         uTime = gl.getUniformLocation(pr, "u_time"),
         uDpr = gl.getUniformLocation(pr, "u_dpr"),
         uPanels = gl.getUniformLocation(pr, "u_panels[0]"),
-        uCount = gl.getUniformLocation(pr, "u_count");
+        uCount = gl.getUniformLocation(pr, "u_count"),
+        uLens = gl.getUniformLocation(pr, "u_lens");
   const DPR = Math.min(2, window.devicePixelRatio || 1);
   function resize(){
     cv.width = Math.round(innerWidth * DPR);
@@ -752,10 +772,30 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     gl.uniform4fv(uPanels, arr);
     gl.uniform1f(uCount, n);
   }
+  /* 長押しレンズ：押したタブの真下にドーム型レンズが膨らむ */
+  let lensCX = 0, lensCY = 0, lensR = 0, lensTarget = 0;
+  document.querySelectorAll(".tabs button").forEach(btn=>{
+    btn.addEventListener("pointerdown", ()=>{
+      const r = btn.getBoundingClientRect();
+      lensCX = r.left + r.width / 2;
+      lensCY = r.top + r.height / 2;
+      lensTarget = Math.max(r.width, r.height) * 0.95;
+      const pill = document.getElementById("dockPill");
+      if(pill) pill.style.transform = "scale(1.3)";
+    });
+    ["pointerup","pointercancel","pointerleave"].forEach(ev=>btn.addEventListener(ev, ()=>{
+      lensTarget = 0;
+      const pill = document.getElementById("dockPill");
+      if(pill) pill.style.transform = "";
+    }));
+  });
   function loop(ts){
     requestAnimationFrame(loop);
     if(document.hidden) return;
     collect();
+    lensR += (lensTarget - lensR) * 0.20;
+    if(lensTarget === 0 && lensR < 0.4) lensR = 0;
+    gl.uniform3f(uLens, lensCX * DPR, lensCY * DPR, lensR * DPR);
     gl.uniform2f(uRes, cv.width, cv.height);
     gl.uniform1f(uDpr, DPR);
     gl.uniform1f(uTime, reduced ? 0 : ts / 1000);
