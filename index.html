@@ -4,21 +4,51 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>貯金プランナー</title>
-<meta name="theme-color" content="#0b0f14">
+<meta name="theme-color" content="#070a12">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="貯金プランナー">
 <style>
 :root{
-  --bg:#0b0f14; --card:#151c24; --card2:#1b2430; --line:#26303d;
-  --text:#eef3f8; --sub:#93a3b5; --accent:#35c759; --accent2:#0a84ff;
-  --red:#ff453a; --amber:#ffb340; --radius:16px;
+  --bg:#070a12; --card:rgba(255,255,255,.08); --card2:rgba(255,255,255,.10); --line:rgba(255,255,255,.16);
+  --text:#f2f6fb; --sub:rgba(220,232,245,.66); --accent:#35c759; --accent2:#0a84ff;
+  --red:#ff5147; --amber:#ffb340; --radius:22px;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;padding-bottom:96px}
-header{position:sticky;top:0;z-index:20;background:rgba(11,15,20,.85);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:14px 16px 10px}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;padding-bottom:96px;min-height:100vh}
+/* ===== Liquid Glass 背景：ゆっくり漂う光の blob（ガラスが屈折させる対象） ===== */
+.bg-fx{position:fixed;inset:0;z-index:-1;overflow:hidden;background:
+  radial-gradient(120% 90% at 80% 0%, #16283f 0%, transparent 55%),
+  radial-gradient(100% 80% at 0% 100%, #0d2036 0%, transparent 55%),
+  var(--bg)}
+.bg-fx i{position:absolute;border-radius:50%;filter:blur(50px);opacity:.75;will-change:transform}
+.bg-fx .b1{width:340px;height:340px;left:-80px;top:-60px;background:radial-gradient(circle at 35% 35%, #2fbf71, #0a5c34 70%);animation:drift1 26s ease-in-out infinite alternate}
+.bg-fx .b2{width:300px;height:300px;right:-70px;top:22%;background:radial-gradient(circle at 35% 35%, #3d9bff, #0b3f7d 70%);animation:drift2 32s ease-in-out infinite alternate}
+.bg-fx .b3{width:260px;height:260px;left:22%;bottom:-90px;background:radial-gradient(circle at 35% 35%, #b06bff, #4b1d7a 70%);opacity:.55;animation:drift3 38s ease-in-out infinite alternate}
+@keyframes drift1{from{transform:translate(0,0) scale(1)}to{transform:translate(70px,50px) scale(1.15)}}
+@keyframes drift2{from{transform:translate(0,0) scale(1.05)}to{transform:translate(-60px,70px) scale(.92)}}
+@keyframes drift3{from{transform:translate(0,0)}to{transform:translate(50px,-60px)}}
+@media (prefers-reduced-motion: reduce){ .bg-fx i{animation:none} }
+/* ===== Liquid Glass 本体：ぼかし＋彩度ブースト＋縁のスペキュラ＋内側の光 ===== */
+.card, header, nav.tabs{
+  background:linear-gradient(135deg, rgba(255,255,255,.14), rgba(255,255,255,.05) 45%, rgba(255,255,255,.10));
+  -webkit-backdrop-filter:blur(22px) saturate(170%); backdrop-filter:blur(22px) saturate(170%);
+  border:1px solid rgba(255,255,255,.20);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 -1px 0 rgba(255,255,255,.07), inset 1px 0 0 rgba(255,255,255,.10), 0 18px 40px rgba(0,0,0,.38);
+}
+/* Chromium系では SVG 変位フィルターで本物の屈折を重ねる（非対応環境は上の blur がそのまま効く） */
+@supports (backdrop-filter: url("#lg-refract")) {
+  header, nav.tabs{ -webkit-backdrop-filter:blur(10px) saturate(170%); backdrop-filter:url("#lg-refract") blur(4px) saturate(170%); }
+}
+header{position:sticky;top:0;z-index:20;border-left:0;border-right:0;border-top:0;padding:14px 16px 10px}
 header h1{font-size:19px;margin:0;font-weight:800;letter-spacing:.02em}
 header .ver{font-size:11px;color:var(--sub);margin-top:2px}
 main{max-width:560px;margin:0 auto;padding:14px 14px 0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+.card{border-radius:var(--radius);padding:18px 16px;margin-bottom:14px;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0 0 auto 0;height:55%;pointer-events:none;background:linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,0));border-radius:var(--radius) var(--radius) 0 0}
 .card h2{font-size:14px;margin:0 0 10px;color:var(--sub);font-weight:700;letter-spacing:.06em}
 .big-balance{font-size:34px;font-weight:800;line-height:1.1}
 .diff{font-size:14px;margin-top:4px}
@@ -37,15 +67,16 @@ canvas{width:100%;height:110px;display:block}
 .eta{font-size:12px;color:var(--amber);margin-top:3px}
 form.entry{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 form.entry .wide{grid-column:1/-1}
-input,select,textarea{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:11px 12px;font-size:15px;width:100%;appearance:none}
+input,select,textarea{background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.14);color:var(--text);border-radius:12px;padding:11px 12px;font-size:15px;width:100%;appearance:none;box-shadow:inset 0 2px 6px rgba(0,0,0,.35)}
+input::placeholder{color:rgba(220,232,245,.4)}
 input:focus,select:focus{outline:2px solid var(--accent2);outline-offset:0}
 .seg{display:flex;background:var(--card2);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{flex:1;background:transparent;border:0;color:var(--sub);padding:11px 0;font-size:15px;font-weight:700;cursor:pointer}
 .seg button.on-in{background:var(--accent);color:#04150a}
 .seg button.on-out{background:var(--red);color:#1c0505}
-.btn{background:var(--accent2);color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:800;width:100%;cursor:pointer}
-.btn:active{transform:scale(.98)}
-.btn.sub{background:var(--card2);color:var(--text);border:1px solid var(--line)}
+.btn{background:linear-gradient(135deg, #2f9bff, #0a5cff);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:14px;padding:13px;font-size:16px;font-weight:800;width:100%;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.5), 0 8px 20px rgba(10,92,255,.35);transition:transform .16s cubic-bezier(.34,1.8,.5,1)}
+.btn:active{transform:scale(.96)}
+.btn.sub{background:rgba(255,255,255,.08);color:var(--text);border:1px solid rgba(255,255,255,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
 .row{display:flex;gap:8px}.row>*{flex:1}
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -56,9 +87,10 @@ td.amt.in{color:var(--accent)} td.amt.out{color:var(--red)}
 .msum>div{flex:1;background:var(--card2);border-radius:12px;padding:10px;text-align:center}
 .msum .lab{font-size:11px;color:var(--sub)}
 .msum .val{font-size:17px;font-weight:800;margin-top:2px}
-nav.tabs{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;display:flex;gap:2px;background:rgba(21,28,36,.82);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:99px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-nav.tabs button{background:transparent;border:0;color:var(--sub);font-size:13px;font-weight:700;padding:9px 16px;border-radius:99px;cursor:pointer;white-space:nowrap}
-nav.tabs button.on{background:var(--accent2);color:#fff}
+nav.tabs{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;display:flex;gap:2px;border-radius:99px;padding:5px}
+nav.tabs button{background:transparent;border:0;color:var(--sub);font-size:13px;font-weight:700;padding:9px 16px;border-radius:99px;cursor:pointer;white-space:nowrap;transition:transform .18s cubic-bezier(.34,1.8,.5,1), background .2s, color .2s}
+nav.tabs button:active{transform:scale(.92)}
+nav.tabs button.on{background:linear-gradient(135deg, rgba(255,255,255,.35), rgba(255,255,255,.12));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.6), 0 4px 14px rgba(0,0,0,.3)}
 .page{display:none}.page.on{display:block}
 .note{font-size:12px;color:var(--sub);line-height:1.6}
 .month-nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -68,6 +100,15 @@ nav.tabs button.on{background:var(--accent2);color:#fff}
 </style>
 </head>
 <body>
+<div class="bg-fx" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="lg-refract" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="14" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
 <header>
   <h1>💰 貯金プランナー</h1>
   <div class="ver">独立版 ver <span id="verLabel"></span> ／ データはこの端末に保存されます</div>
@@ -157,6 +198,8 @@ nav.tabs button.on{background:var(--accent2);color:#fff}
   </section>
 </main>
 
+<div style="text-align:center;color:var(--sub);font-size:11px;margin-top:6px">貯金プランナー ver <span id="footVer"></span></div>
+
 <nav class="tabs">
   <button data-page="home" class="on">ホーム</button>
   <button data-page="book">家計簿</button>
@@ -165,7 +208,7 @@ nav.tabs button.on{background:var(--accent2);color:#fff}
 
 <script>
 "use strict";
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "2.1.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const DEFAULT_GOALS = [
@@ -440,8 +483,28 @@ document.getElementById("clearBalBtn").addEventListener("click", ()=>{
 });
 
 document.getElementById("verLabel").textContent = APP_VERSION;
+document.getElementById("footVer").textContent = APP_VERSION;
 setTxType("out");
 renderAll();
+
+/* 自動アップデート（PhysiQ/DroPng方式）：version.json を定期確認し、新版があれば自動リロード */
+(function(){
+  function check(){
+    fetch("./version.json", {cache:"no-store"}).then(r=>r.json()).then(v=>{
+      if(v && v.version && v.version !== APP_VERSION){
+        if(sessionStorage.getItem("sp_reloaded_for") === v.version) return;
+        sessionStorage.setItem("sp_reloaded_for", v.version);
+        location.reload();
+      }
+    }).catch(()=>{});
+  }
+  check();
+  setInterval(check, 20*60*1000);
+  document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) check(); });
+  if("serviceWorker" in navigator){
+    navigator.serviceWorker.register("./sw.js").catch(()=>{});
+  }
+})();
 </script>
 </body>
 </html>
