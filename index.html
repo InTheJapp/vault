@@ -219,6 +219,26 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
 #monthList .mrow{display:flex;justify-content:space-between;font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line)}
 #monthList .mrow:last-child{border-bottom:0}
 #monthList .mrow b{font-variant-numeric:tabular-nums}
+/* ===== v2.16：PhysiQ方式レスポンシブ（画面幅でUI全体が可変） ===== */
+@media (min-width: 760px){
+  main{max-width:min(94vw, 880px)}
+  nav.tabs{max-width:880px}
+}
+@media (min-width: 1100px){
+  main{max-width:1080px}
+  nav.tabs{max-width:1080px}
+}
+@media (min-width: 900px){
+  .page.on{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  .page .card{margin:0}
+  #page-home .card:first-child{grid-column:1 / -1}
+  #page-goals .card{grid-column:1 / -1}
+}
+@media (max-width: 480px){
+  .card{padding:14px}
+  header h1{font-size:17px}
+  main{padding:10px 10px 0}
+}
 /* ===== v2.11：すりガラス調（屈折はやめてマットなぼかしに統一） ===== */
 #gl{display:none}
 .card, nav.tabs, header{
@@ -384,7 +404,7 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.15.0";
+const APP_VERSION = "2.16.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -501,12 +521,29 @@ function drawChart(b, cvId){
   if(!cv) return;
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
-  if(b.length < 2){ ctx.clearRect(0,0,W,H); ctx.fillStyle = "#93a3b5"; ctx.font = "24px sans-serif"; ctx.fillText("記録が2件たまるとグラフが出ます", 20, H/2); return; }
+  if(b.length < 1){ ctx.clearRect(0,0,W,H); ctx.fillStyle = "#93a3b5"; ctx.font = "24px sans-serif"; ctx.fillText("記録がたまるとグラフが出ます", 20, H/2); return; }
+  /* 日次ステップ：記録のない日は前回の残高のまま横ばい（停滞）にする */
+  const DAY = 86400000;
+  const dayMs = ds => new Date(ds + "T00:00:00").getTime();
+  const start = dayMs(b[0].date);
+  const end = Math.max(dayMs(b[b.length-1].date), dayMs(todayStr()));
+  const totalDays = Math.max(1, Math.round((end - start) / DAY));
+  const snapDates = new Set(b.map(x=>x.date));
+  const daily = [];
+  let bi = 0, cur = b[0].amount;
+  for(let d = 0; d <= totalDays; d++){
+    const t = start + d * DAY;
+    while(bi + 1 < b.length && dayMs(b[bi+1].date) <= t){ bi++; cur = b[bi].amount; }
+    const dt = new Date(t);
+    const ds = dt.getFullYear() + "-" + String(dt.getMonth()+1).padStart(2,"0") + "-" + String(dt.getDate()).padStart(2,"0");
+    daily.push({ t, v: cur, snap: snapDates.has(ds) });
+  }
   const rawMax = Math.max.apply(null, b.map(x=>x.amount).concat([1]));
   const max = Math.max(1000, Math.ceil(rawMax / 1000) * 1000);
   const padL = 86, padR = 16, padT = 26, padB = 34;
   const iw = W - padL - padR, ih = H - padT - padB;
-  const pts = b.map((p,i)=>({ x: padL + iw * i/(b.length-1), y: padT + ih * (1 - p.amount/max), d: p.date, v: p.amount }));
+  const X = t => padL + iw * (t - start) / (end - start || 1);
+  const Y = v => padT + ih * (1 - v / max);
   function grid(){
     ctx.font = "19px sans-serif"; ctx.textAlign = "right";
     [0, 0.5, 1].forEach(f=>{
@@ -517,12 +554,19 @@ function drawChart(b, cvId){
       ctx.fillText("¥" + Math.round(max * f).toLocaleString("ja-JP"), padL - 8, y + 6);
     });
     ctx.textAlign = "center"; ctx.fillStyle = "rgba(220,232,245,.65)";
-    const idxs = Array.from(new Set([0, Math.floor((pts.length-1)/2), pts.length-1]));
-    idxs.forEach(i=>{
-      const parts = pts[i].d.split("-");
-      ctx.fillText((+parts[1]) + "/" + (+parts[2]), pts[i].x, H - 8);
+    [start, start + (end - start) / 2, end].forEach(t=>{
+      const dt = new Date(t);
+      ctx.fillText((dt.getMonth()+1) + "/" + dt.getDate(), X(t), H - 8);
     });
     ctx.textAlign = "left";
+  }
+  function stepPath(){
+    ctx.beginPath();
+    ctx.moveTo(X(daily[0].t), Y(daily[0].v));
+    for(let i = 1; i < daily.length; i++){
+      ctx.lineTo(X(daily[i].t), Y(daily[i-1].v));
+      ctx.lineTo(X(daily[i].t), Y(daily[i].v));
+    }
   }
   const t0 = performance.now(), dur = 850;
   function frame(t){
@@ -530,32 +574,24 @@ function drawChart(b, cvId){
     const e = 1 - Math.pow(1 - p, 3);
     ctx.clearRect(0,0,W,H);
     grid();
-    const segs = pts.length - 1, upto = e * segs, full = Math.floor(upto);
-    const drawn = pts.slice(0, full + 1);
-    if(full < segs){
-      const a = pts[full], c = pts[full+1], f = upto - full;
-      drawn.push({ x: a.x + (c.x-a.x)*f, y: a.y + (c.y-a.y)*f });
-    }
-    /* 面グラフ（グラデーション） */
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, padL + iw * e + 2, H); ctx.clip();
     const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
     grad.addColorStop(0, "rgba(53,199,89,.38)"); grad.addColorStop(1, "rgba(53,199,89,.02)");
-    ctx.beginPath();
-    ctx.moveTo(drawn[0].x, drawn[0].y);
-    for(let i=1;i<drawn.length;i++) ctx.lineTo(drawn[i].x, drawn[i].y);
-    ctx.lineTo(drawn[drawn.length-1].x, H - padB); ctx.lineTo(drawn[0].x, H - padB); ctx.closePath();
+    stepPath();
+    ctx.lineTo(X(end), H - padB); ctx.lineTo(X(start), H - padB); ctx.closePath();
     ctx.fillStyle = grad; ctx.fill();
-    /* 線 */
-    ctx.strokeStyle = "#35c759"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.beginPath();
-    ctx.moveTo(drawn[0].x, drawn[0].y);
-    for(let i=1;i<drawn.length;i++) ctx.lineTo(drawn[i].x, drawn[i].y);
-    ctx.stroke();
-    /* 点と値ラベル */
+    stepPath();
+    ctx.strokeStyle = "#35c759"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke();
     ctx.fillStyle = "#35c759";
-    for(let i=0;i<=full;i++){ ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 4.5, 0, Math.PI*2); ctx.fill(); }
+    daily.forEach(pt=>{
+      if(pt.snap){ ctx.beginPath(); ctx.arc(X(pt.t), Y(pt.v), 4.5, 0, Math.PI*2); ctx.fill(); }
+    });
+    ctx.restore();
     if(p >= 1){
-      const last = pts[pts.length-1];
+      const last = daily[daily.length-1];
       ctx.font = "bold 21px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "#eef3f8";
-      ctx.fillText("¥" + last.v.toLocaleString("ja-JP"), Math.min(last.x, W - padR), Math.max(20, last.y - 12));
+      ctx.fillText("¥" + last.v.toLocaleString("ja-JP"), Math.min(X(last.t), W - padR), Math.max(20, Y(last.v) - 12));
       ctx.textAlign = "left";
     }
     if(p < 1) requestAnimationFrame(frame);
