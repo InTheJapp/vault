@@ -212,6 +212,13 @@ nav.tabs button.on .tab-icon{transform:translateY(-1px) scale(1.12)}
 nav.tabs button:active{transform:scale(.94)}
 #dockPill{display:none}
 #tabIndicator{position:absolute;z-index:0;pointer-events:none;top:6px;left:8px;border-radius:12px;background:color-mix(in srgb, var(--accent) 13%, transparent);transition:left .38s cubic-bezier(.32,.72,.24,1), width .38s cubic-bezier(.32,.72,.24,1), top .2s ease, height .2s ease}
+/* ===== v2.14：タブをSpace版と共通化（6枠：ホーム/家計簿/＋記録/目標/グラフ/設定） ===== */
+nav.tabs button.tab-add{justify-content:center}
+.tab-add-circle{width:40px;height:40px;border-radius:50%;background:var(--accent);color:#fff;font-size:22px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+nav.tabs button.tab-add:active{transform:scale(.94)}
+#monthList .mrow{display:flex;justify-content:space-between;font-size:13px;padding:7px 2px;border-bottom:1px solid var(--line)}
+#monthList .mrow:last-child{border-bottom:0}
+#monthList .mrow b{font-variant-numeric:tabular-nums}
 /* ===== v2.11：すりガラス調（屈折はやめてマットなぼかしに統一） ===== */
 #gl{display:none}
 .card, nav.tabs, header{
@@ -293,6 +300,28 @@ nav.tabs button:active{transform:scale(.94)}
     </div>
   </section>
 
+  <!-- 目標 -->
+  <section class="page" id="page-goals">
+    <div class="card">
+      <h2>🎯 目標</h2>
+      <div id="goalCards"></div>
+      <p class="hint">目標の追加・編集は「設定」タブから。並び順＝優先順で、残高から上から順に充当しています（予備の¥40,000は充当しません）。</p>
+    </div>
+  </section>
+
+  <!-- グラフ -->
+  <section class="page" id="page-graphs">
+    <div class="card">
+      <h2>📈 残高の推移</h2>
+      <canvas id="chart2" width="640" height="220"></canvas>
+    </div>
+    <div class="card">
+      <h2>📊 月別の収支（直近6か月）</h2>
+      <canvas id="monthChart" width="640" height="220"></canvas>
+      <div id="monthList" style="margin-top:10px"></div>
+    </div>
+  </section>
+
   <!-- 設定 -->
   <section class="page" id="page-settings">
     <div class="card">
@@ -344,7 +373,10 @@ nav.tabs button:active{transform:scale(.94)}
 <nav class="tabs">
   <span id="tabIndicator"></span>
   <button data-page="home" class="on"><span class="tab-icon">🏠</span><span>ホーム</span></button>
-  <button data-page="book"><span class="tab-icon">🧾</span><span>家計簿</span></button>
+  <button data-page="book"><span class="tab-icon">📒</span><span>家計簿</span></button>
+  <button id="tabAdd" class="tab-add" aria-label="記録する"><span class="tab-add-circle">＋</span></button>
+  <button data-page="goals"><span class="tab-icon">🎯</span><span>目標</span></button>
+  <button data-page="graphs"><span class="tab-icon">📊</span><span>グラフ</span></button>
   <button data-page="settings"><span class="tab-icon">⚙️</span><span>設定</span></button>
 </nav>
 
@@ -352,7 +384,7 @@ nav.tabs button:active{transform:scale(.94)}
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.13.0";
+const APP_VERSION = "2.14.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -464,8 +496,9 @@ function renderHome(){
   });
 }
 
-function drawChart(b){
-  const cv = document.getElementById("chart");
+function drawChart(b, cvId){
+  const cv = document.getElementById(cvId || "chart");
+  if(!cv) return;
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   if(b.length < 2){ ctx.clearRect(0,0,W,H); ctx.fillStyle = "#93a3b5"; ctx.font = "24px sans-serif"; ctx.fillText("記録が2件たまるとグラフが出ます", 20, H/2); return; }
@@ -603,7 +636,7 @@ function renderGoalEdit(){
     list.appendChild(row);
   });
 }
-function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); }
+function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); renderGoalsPage(); }
 
 /* タブ（PhysiQと共通のiOS 18風：淡色ピルが選択中タブの実測ボックスへ滑る） */
 function positionTabIndicator(){
@@ -615,9 +648,9 @@ function positionTabIndicator(){
   ind.style.width = (btn.offsetWidth + 1) + "px";
   ind.style.height = (btn.offsetHeight + 1) + "px";
 }
-document.querySelectorAll("nav.tabs button").forEach(btn=>{
+document.querySelectorAll("nav.tabs button[data-page]").forEach(btn=>{
   btn.addEventListener("click", ()=>{
-    document.querySelectorAll("nav.tabs button").forEach(b=>b.classList.remove("on"));
+    document.querySelectorAll("nav.tabs button[data-page]").forEach(b=>b.classList.remove("on"));
     btn.classList.add("on");
     positionTabIndicator();
     document.querySelectorAll(".page").forEach(p=>p.classList.remove("on"));
@@ -625,9 +658,100 @@ document.querySelectorAll("nav.tabs button").forEach(btn=>{
     page.classList.add("on");
     if(btn.dataset.page === "home") renderHome();
     if(btn.dataset.page === "book") requestAnimationFrame(()=>moveSegPill());
+    if(btn.dataset.page === "goals") renderGoalsPage();
+    if(btn.dataset.page === "graphs") renderGraphs();
     window.scrollTo(0,0);
   });
 });
+document.getElementById("tabAdd").addEventListener("click", ()=>{
+  document.querySelector('nav.tabs button[data-page="book"]').click();
+  setTimeout(()=>{ const a = document.getElementById("txAmount"); if(a){ a.focus(); a.scrollIntoView({block:"center", behavior:"smooth"}); } }, 80);
+});
+
+/* 目標ページ（Space版と共通の並び） */
+function renderGoalsPage(){
+  const cur = currentBalance();
+  let pool = Math.max(0, cur - RESERVE);
+  const list = document.getElementById("goalCards");
+  if(!list) return;
+  list.innerHTML = "";
+  state.goals.forEach((g, gi)=>{
+    const color = GOAL_COLORS[gi % GOAL_COLORS.length];
+    const allocated = Math.min(pool, g.target); pool -= allocated;
+    const remain = g.target - allocated;
+    const pct = g.target>0 ? Math.min(100, allocated/g.target*100) : 0;
+    const div = document.createElement("div");
+    div.className = "goal" + (remain<=0 ? " done" : "");
+    div.innerHTML =
+      '<div class="goal-head"><div><span class="goal-dot"></span><span class="goal-name"></span></div><div class="goal-target">目標 '+yen(g.target)+'</div></div>'+
+      '<div class="bar"><i style="width:0%"></i></div>'+
+      '<div class="goal-meta"><span>'+pct.toFixed(1)+'%（'+yen(allocated)+'）</span>'+
+      (remain>0 ? '<span class="remain">あと '+yen(remain)+'</span>' : '<span class="remain" style="color:var(--accent)">到達！</span>')+
+      '</div>' + (remain>0 ? '<div class="eta">'+etaText(remain)+'</div>' : '');
+    div.querySelector(".goal-name").textContent = g.name;
+    div.querySelector(".goal-dot").style.background = color;
+    list.appendChild(div);
+    const fill = div.querySelector(".bar>i");
+    fill.style.background = "linear-gradient(90deg," + color + "99," + color + ")";
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{ fill.style.width = pct + "%"; }));
+  });
+}
+
+/* グラフページ（残高推移＋月別収支） */
+function renderGraphs(){
+  drawChart(sortedBalances(), "chart2");
+  drawMonthChart();
+}
+function drawMonthChart(){
+  const cv = document.getElementById("monthChart");
+  if(!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0,0,W,H);
+  const months = [];
+  const now = new Date();
+  for(let i=5;i>=0;i--){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    months.push({ key: d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"), label: (d.getMonth()+1)+"月", inc: 0, out: 0 });
+  }
+  state.txs.forEach(t=>{
+    const m = months.find(x=>x.key === t.date.slice(0,7));
+    if(m){ if(t.type === "in") m.inc += t.amount; else m.out += t.amount; }
+  });
+  const list = document.getElementById("monthList");
+  list.innerHTML = "";
+  months.slice().reverse().forEach(m=>{
+    const row = document.createElement("div");
+    row.className = "mrow";
+    const diff = m.inc - m.out;
+    row.innerHTML = "<span>"+m.key.replace("-","/")+"</span><span>収入 <b style='color:var(--accent)'>"+yen(m.inc)+"</b> ／ 支出 <b>"+yen(m.out)+"</b> ／ 差額 <b>"+(diff>=0?"+":"−")+yen(Math.abs(diff))+"</b></span>";
+    list.appendChild(row);
+  });
+  const max = Math.max(1000, Math.max.apply(null, months.map(m=>Math.max(m.inc, m.out))));
+  const padL = 86, padR = 16, padT = 26, padB = 34;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  ctx.font = "19px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "#93a3b5";
+  for(let gI=0; gI<=4; gI++){
+    const v = max * gI / 4, y = padT + ih * (1 - gI/4);
+    ctx.fillText("¥" + Math.round(v).toLocaleString("ja-JP"), padL - 8, y + 6);
+    ctx.strokeStyle = "rgba(140,160,180,.25)"; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+  }
+  const groupW = iw / months.length, barW = Math.min(34, groupW/2 - 8);
+  months.forEach((m, i)=>{
+    const cx = padL + groupW * i + groupW/2;
+    const hIn = ih * m.inc / max, hOut = ih * m.out / max;
+    ctx.fillStyle = "#2f9e6e";
+    ctx.fillRect(cx - barW - 3, padT + ih - hIn, barW, hIn);
+    ctx.fillStyle = "#e5484d";
+    ctx.fillRect(cx + 3, padT + ih - hOut, barW, hOut);
+    ctx.fillStyle = "#5b6b7c"; ctx.textAlign = "center";
+    ctx.fillText(m.label, cx, H - 10);
+    ctx.font = "16px sans-serif";
+    if(m.inc>0){ ctx.fillStyle = "#2f9e6e"; ctx.fillText("¥"+m.inc.toLocaleString("ja-JP"), cx - barW/2 - 3, padT + ih - hIn - 6); }
+    if(m.out>0){ ctx.fillStyle = "#e5484d"; ctx.fillText("¥"+m.out.toLocaleString("ja-JP"), cx + barW/2 + 3, padT + ih - hOut - 6); }
+    ctx.font = "19px sans-serif";
+  });
+}
 window.addEventListener("resize", positionTabIndicator);
 requestAnimationFrame(()=>positionTabIndicator());
 
