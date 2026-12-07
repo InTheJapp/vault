@@ -97,6 +97,28 @@ nav.tabs button.on{background:linear-gradient(135deg, rgba(255,255,255,.35), rgb
 .month-nav button{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 12px;font-size:14px;cursor:pointer}
 .month-nav .m{font-weight:800;font-size:15px}
 .empty{color:var(--sub);font-size:13px;text-align:center;padding:14px 0}
+/* ===== v2.2：iOS純正風にシンプル化＋全画面アニメーション ===== */
+.bg-fx .b1,.bg-fx .b2{opacity:.45}
+.bg-fx .b3{opacity:.3}
+.card::before{opacity:.45}
+.card h2{font-size:13px;letter-spacing:.08em;text-transform:none}
+.page.on{display:block;animation:pageIn .34s cubic-bezier(.22,1,.36,1) both}
+@keyframes pageIn{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+.page.on .card{animation:rise .55s cubic-bezier(.22,1.25,.36,1) both}
+.page.on .card:nth-child(2){animation-delay:.07s}
+.page.on .card:nth-child(3){animation-delay:.14s}
+@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+.goal{animation:rise .5s cubic-bezier(.22,1.25,.36,1) both}
+.bar>i{transition:width 1s cubic-bezier(.22,1,.36,1)}
+#txBody tr{animation:rowIn .35s ease both}
+@keyframes rowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.msum>div{animation:rise .5s both}
+#dockPill{position:absolute;top:5px;bottom:5px;border-radius:99px;background:linear-gradient(135deg, rgba(255,255,255,.40), rgba(255,255,255,.14));box-shadow:inset 0 1px 0 rgba(255,255,255,.65), 0 4px 14px rgba(0,0,0,.30);transition:left .40s cubic-bezier(.34,1.45,.4,1), width .40s cubic-bezier(.34,1.45,.4,1);z-index:0}
+nav.tabs button{position:relative;z-index:1}
+nav.tabs button.on{background:transparent;box-shadow:none;color:#fff}
+input,select{transition:transform .16s cubic-bezier(.34,1.8,.5,1), box-shadow .2s}
+input:active,select:active{transform:scale(.99)}
+@media (prefers-reduced-motion: reduce){ *{animation-duration:.01s !important;transition-duration:.01s !important} }
 </style>
 </head>
 <body>
@@ -201,6 +223,7 @@ nav.tabs button.on{background:linear-gradient(135deg, rgba(255,255,255,.35), rgb
 <div style="text-align:center;color:var(--sub);font-size:11px;margin-top:6px">貯金プランナー ver <span id="footVer"></span></div>
 
 <nav class="tabs">
+  <span id="dockPill"></span>
   <button data-page="home" class="on">ホーム</button>
   <button data-page="book">家計簿</button>
   <button data-page="settings">設定</button>
@@ -208,7 +231,7 @@ nav.tabs button.on{background:linear-gradient(135deg, rgba(255,255,255,.35), rgb
 
 <script>
 "use strict";
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.2.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const DEFAULT_GOALS = [
@@ -263,10 +286,22 @@ function etaText(remain){
   return "このペースなら約" + days + "日後（" + d.getFullYear() + "/" + (d.getMonth()+1) + "/" + d.getDate() + "ごろ）";
 }
 
+function countUp(el, to){
+  const from = parseInt(el.dataset.v || "0", 10);
+  if(from === to){ el.textContent = yen(to); return; }
+  const t0 = performance.now(), dur = 750;
+  function step(t){
+    const p = Math.min(1, (t - t0) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    el.textContent = yen(Math.round(from + (to - from) * e));
+    if(p < 1) requestAnimationFrame(step); else el.dataset.v = to;
+  }
+  requestAnimationFrame(step);
+}
 function renderHome(){
   const b = sortedBalances();
   const cur = currentBalance();
-  document.getElementById("balanceNow").textContent = yen(cur);
+  countUp(document.getElementById("balanceNow"), cur);
   const diffEl = document.getElementById("balanceDiff");
   if(b.length >= 2){
     const d = cur - b[b.length-2].amount;
@@ -289,12 +324,14 @@ function renderHome(){
     div.className = "goal" + (remain<=0 ? " done" : "");
     div.innerHTML =
       '<div class="goal-head"><div class="goal-name"></div><div class="goal-target">目標 '+yen(g.target)+'</div></div>'+
-      '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
+      '<div class="bar"><i style="width:0%"></i></div>'+
       '<div class="goal-meta"><span>'+pct.toFixed(1)+'%（'+yen(allocated)+'）</span>'+
       (remain>0 ? '<span class="remain">あと '+yen(remain)+'</span>' : '<span class="remain" style="color:var(--accent)">到達！</span>')+
       '</div>' + (remain>0 ? '<div class="eta">'+etaText(remain)+'</div>' : '');
     div.querySelector(".goal-name").textContent = g.name;
     list.appendChild(div);
+    const fill = div.querySelector(".bar>i");
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{ fill.style.width = pct + "%"; }));
   });
 }
 
@@ -302,23 +339,29 @@ function drawChart(b){
   const cv = document.getElementById("chart");
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
-  ctx.clearRect(0,0,W,H);
-  if(b.length < 2){ ctx.fillStyle = "#93a3b5"; ctx.font = "24px sans-serif"; ctx.fillText("記録が2件たまるとグラフが出ます", 20, H/2); return; }
+  if(b.length < 2){ ctx.clearRect(0,0,W,H); ctx.fillStyle = "#93a3b5"; ctx.font = "24px sans-serif"; ctx.fillText("記録が2件たまるとグラフが出ます", 20, H/2); return; }
   const max = Math.max.apply(null, b.map(x=>x.amount).concat([1]));
   const pad = 14;
-  ctx.strokeStyle = "#35c759"; ctx.lineWidth = 3; ctx.beginPath();
-  b.forEach((p,i)=>{
-    const x = pad + (W-2*pad) * i/(b.length-1);
-    const y = H - pad - (H-2*pad) * (p.amount/max);
-    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  });
-  ctx.stroke();
-  ctx.fillStyle = "#35c759";
-  b.forEach((p,i)=>{
-    const x = pad + (W-2*pad) * i/(b.length-1);
-    const y = H - pad - (H-2*pad) * (p.amount/max);
-    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
-  });
+  const pts = b.map((p,i)=>({ x: pad + (W-2*pad) * i/(b.length-1), y: H - pad - (H-2*pad) * (p.amount/max) }));
+  const t0 = performance.now(), dur = 850;
+  function frame(t){
+    const p = Math.min(1, (t - t0) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    ctx.clearRect(0,0,W,H);
+    const segs = pts.length - 1, upto = e * segs, full = Math.floor(upto);
+    ctx.strokeStyle = "#35c759"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for(let i=1;i<=full;i++) ctx.lineTo(pts[i].x, pts[i].y);
+    if(full < segs){
+      const a = pts[full], c = pts[full+1], f = upto - full;
+      ctx.lineTo(a.x + (c.x-a.x)*f, a.y + (c.y-a.y)*f);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "#35c759";
+    for(let i=0;i<=full;i++){ ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 4, 0, Math.PI*2); ctx.fill(); }
+    if(p < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
 }
 
 function renderCats(){
@@ -378,16 +421,26 @@ function renderGoalEdit(){
 }
 function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); }
 
-/* タブ */
+/* タブ（ガラスのピルが滑って移動する） */
+function movePill(btn){
+  const pill = document.getElementById("dockPill");
+  if(!pill || !btn) return;
+  pill.style.left = btn.offsetLeft + "px";
+  pill.style.width = btn.offsetWidth + "px";
+}
 document.querySelectorAll("nav.tabs button").forEach(btn=>{
   btn.addEventListener("click", ()=>{
     document.querySelectorAll("nav.tabs button").forEach(b=>b.classList.remove("on"));
     btn.classList.add("on");
+    movePill(btn);
     document.querySelectorAll(".page").forEach(p=>p.classList.remove("on"));
-    document.getElementById("page-"+btn.dataset.page).classList.add("on");
+    const page = document.getElementById("page-"+btn.dataset.page);
+    page.classList.add("on");
+    if(btn.dataset.page === "home") renderHome();
     window.scrollTo(0,0);
   });
 });
+window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs button.on")));
 
 /* 残高フォーム */
 document.getElementById("balDate").value = todayStr();
@@ -486,6 +539,7 @@ document.getElementById("verLabel").textContent = APP_VERSION;
 document.getElementById("footVer").textContent = APP_VERSION;
 setTxType("out");
 renderAll();
+requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on")));
 
 /* 自動アップデート（PhysiQ/DroPng方式）：version.json を定期確認し、新版があれば自動リロード */
 (function(){
