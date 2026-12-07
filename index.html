@@ -147,6 +147,7 @@ body.gl-on nav.tabs{
   background:rgba(255,255,255,.03);
   -webkit-backdrop-filter:none; backdrop-filter:none;
 }
+nav.tabs.dragging #dockPill{transition:none}
 </style>
 </head>
 <body>
@@ -281,7 +282,7 @@ body.gl-on nav.tabs{
 <script>
 "use strict";
 var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "2.9.1";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -543,7 +544,7 @@ function movePill(btn){
 }
 document.querySelectorAll("nav.tabs button").forEach(btn=>{
   btn.addEventListener("click", ()=>{
-    if(window.__suppressTabClick){ window.__suppressTabClick = false; return; }
+    if(window.__suppressTabClickFor === btn){ window.__suppressTabClickFor = null; return; }
     document.querySelectorAll("nav.tabs button").forEach(b=>b.classList.remove("on"));
     btn.classList.add("on");
     movePill(btn);
@@ -575,19 +576,34 @@ window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs 
   }
   function endPreview(){
     if(window.__lensOff) window.__lensOff();
+    document.querySelector("nav.tabs").classList.remove("dragging");
     const pill = document.getElementById("dockPill");
     if(pill) pill.style.transform = "";
+  }
+  function followFinger(x, y){
+    if(window.__lensMove) window.__lensMove(x, y);
+    const pill = document.getElementById("dockPill");
+    const nav = document.querySelector("nav.tabs");
+    if(pill && nav){
+      const nr = nav.getBoundingClientRect();
+      const w = pill.offsetWidth;
+      let left = x - nr.left - w / 2;
+      left = Math.max(4, Math.min(nr.width - w - 4, left));
+      pill.style.left = left + "px";
+    }
   }
   document.querySelectorAll("nav.tabs button").forEach(btn=>{
     btn.addEventListener("pointerdown", e=>{
       pressBtn = btn;
       try{ btn.setPointerCapture(e.pointerId); }catch(err){}
+      document.querySelector("nav.tabs").classList.add("dragging");
       preview(btn);
     });
     btn.addEventListener("pointermove", e=>{
       if(!pressBtn) return;
+      followFinger(e.clientX, e.clientY);
       const over = btnAt(e.clientX, e.clientY);
-      if(over) preview(over);
+      if(over && window.__lensTo) window.__lensTo(over);
     });
     btn.addEventListener("pointerup", e=>{
       if(!pressBtn) return;
@@ -596,7 +612,7 @@ window.addEventListener("resize", ()=>movePill(document.querySelector("nav.tabs 
       pressBtn = null;
       endPreview();
       if(over && over !== from){
-        window.__suppressTabClick = true;
+        window.__suppressTabClickFor = from;
         over.click();
       } else if(over === from){
         /* 同じタブで離した場合は通常のclickに任せる */
@@ -861,6 +877,7 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     lensTarget = Math.max(r.width, r.height) * 0.95;
   };
   window.__lensOff = function(){ lensTarget = 0; };
+  window.__lensMove = function(x, y){ lensCX = x; lensCY = y; };
   function loop(ts){
     requestAnimationFrame(loop);
     if(document.hidden) return;
@@ -874,6 +891,8 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   document.body.classList.add("gl-on");
+  const fv = document.getElementById("footVer");
+  if(fv) fv.textContent = APP_VERSION + " GL";
   requestAnimationFrame(loop);
 })();
 
