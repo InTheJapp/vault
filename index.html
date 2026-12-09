@@ -342,9 +342,14 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
     <div class="card">
       <h2>アカウント同期</h2>
       <div id="authOut">
-        <p class="note">メールアドレスにログインリンクを送ります。同じアカウントで開いた端末同士で、残高・収支・目標が自動で同期されます。</p>
+        <p class="note">メールアドレスとパスワードでログインすると、同じアカウントで開いた端末同士で、残高・収支・目標が自動で同期されます。</p>
         <input type="email" id="authEmail" placeholder="メールアドレス" style="width:100%">
-        <button class="btn sub" id="authSend" style="width:100%;margin-top:10px">ログインリンクを送る</button>
+        <input type="password" id="authPass" placeholder="パスワード" style="width:100%;margin-top:8px">
+        <div class="row" style="margin-top:10px">
+          <button class="btn sub" id="authLogin">ログイン</button>
+          <button class="btn sub" id="authSignup">新規登録</button>
+        </div>
+        <button class="btn sub" id="authReset" style="width:100%;margin-top:10px">パスワードを忘れた</button>
         <p class="note" id="authMsg"></p>
       </div>
       <div id="authIn" style="display:none">
@@ -410,11 +415,13 @@ nav.tabs button.tab-add:active{transform:scale(.94)}
   <button data-page="settings"><span class="tab-icon">⚙️</span><span>設定</span></button>
 </nav>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
 <script>
 "use strict";
-var sb = null, sbUser = null, syncTimer = null;
-const APP_VERSION = "2.18.0";
+var fbAuth = null, fbDb = null, fbUser = null, syncTimer = null;
+const APP_VERSION = "2.19.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -1174,50 +1181,82 @@ requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on"))
   requestAnimationFrame(loop);
 })();
 
-/* ===== アカウント同期（Supabase メールリンク認証） ===== */
+/* ===== アカウント同期（Firebase メール/パスワード認証・PhysiQと同一プロジェクト） ===== */
+const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyCoEe0fREx6JCMZTwDgYyDx41rqquHS83Y",
+    authDomain: "physiq-d2fee.firebaseapp.com",
+    projectId: "physiq-d2fee",
+    storageBucket: "physiq-d2fee.firebasestorage.app",
+    messagingSenderId: "102814571773",
+    appId: "1:102814571773:web:183c8bda537d8e57d2b294"
+  };
 function queueSync(){
-  if(!sbUser) return;
+  if(!fbUser) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(pushSync, 1500);
+  syncTimer = setTimeout(pushSync, 1000);
 }
 function syncStatusMsg(t){
   const el = document.getElementById("syncStatus");
   if(el) el.textContent = "同期： " + t;
 }
+function authMsg(t){
+  const m = document.getElementById("authMsg");
+  if(m) m.textContent = t;
+}
+function authErrorMsg(e){
+  const code = (e && e.code) || "";
+  if(code === "auth/invalid-email") return "メールアドレスの形式が正しくありません";
+  if(code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-credential") return "メールアドレスまたはパスワードが違います";
+  if(code === "auth/email-already-in-use") return "このメールアドレスは既に登録されています。「ログイン」からどうぞ";
+  if(code === "auth/weak-password") return "パスワードは6文字以上にしてください";
+  if(code === "auth/network-request-failed") return "通信に失敗しました。接続を確認してください";
+  if(code === "auth/too-many-requests") return "試行回数が多すぎます。しばらく待ってからお試しください";
+  return "失敗しました。入力内容を確認してください";
+}
 function renderAuth(){
   const out = document.getElementById("authOut"), inn = document.getElementById("authIn");
   if(!out || !inn) return;
-  if(!sb){
+  if(!fbAuth){
     out.style.display = "block"; inn.style.display = "none";
-    const m = document.getElementById("authMsg");
-    if(m) m.textContent = "同期はオンライン接続時に読み込まれます（オフラインでは使えません）";
+    authMsg("同期はオンライン接続時に読み込まれます（オフラインでは使えません）");
     return;
   }
-  if(sbUser){
+  if(fbUser){
     out.style.display = "none"; inn.style.display = "block";
-    document.getElementById("authUser").textContent = sbUser.email || "";
+    document.getElementById("authUser").textContent = fbUser.email || "";
   } else {
     out.style.display = "block"; inn.style.display = "none";
   }
 }
+function vaultDocRef(){
+  return fbDb.collection("vaultStates").doc(fbUser.uid);
+}
 async function pushSync(){
-  if(!sb || !sbUser) return;
+  if(!fbDb || !fbUser) return;
   syncStatusMsg("送信中…");
-  const { error } = await sb.from("planner_states").upsert({
-    user_id: sbUser.id, data: state, updated_at: new Date().toISOString()
-  });
-  syncStatusMsg(error ? "失敗しました（通信環境を確認してください）" : "完了 " + new Date().toLocaleTimeString("ja-JP"));
+  try{
+    await vaultDocRef().set({ data: state, updatedAt: Date.now() });
+    syncStatusMsg("完了 " + new Date().toLocaleTimeString("ja-JP"));
+  }catch(e){
+    syncStatusMsg("失敗しました（通信環境を確認してください）");
+  }
 }
 async function pullSync(){
-  if(!sb || !sbUser) return;
+  if(!fbDb || !fbUser) return;
   syncStatusMsg("確認中…");
-  const { data, error } = await sb.from("planner_states").select("data, updated_at").eq("user_id", sbUser.id).maybeSingle();
-  if(error){ syncStatusMsg("受信に失敗しました"); return; }
-  if(!data){ await pushSync(); return; }
-  const remoteAt = new Date(data.updated_at).getTime();
+  let snap;
+  try{
+    snap = await vaultDocRef().get();
+  }catch(e){
+    syncStatusMsg("受信に失敗しました");
+    return;
+  }
+  if(!snap.exists){ await pushSync(); return; }
+  const remote = snap.data() || {};
+  const remoteAt = +remote.updatedAt || 0;
   const localAt = +(localStorage.getItem(LS_KEY + "-savedat") || 0);
-  if(remoteAt > localAt && data.data && data.data.goals){
-    state = data.data;
+  if(remoteAt > localAt && remote.data && remote.data.goals){
+    state = remote.data;
     localStorage.setItem(LS_KEY, JSON.stringify(state));
     localStorage.setItem(LS_KEY + "-savedat", String(remoteAt));
     renderAll();
@@ -1228,38 +1267,55 @@ async function pullSync(){
 }
 (function initSync(){
   try{
-    if(window.supabase) sb = window.supabase.createClient(
-      "https://duzzsxzqeihvsmcnktjm.supabase.co",
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1enpzeHpxZWlodnNtY25rdGptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0NjY1NjQsImV4cCI6MjExMjA0MjU2NH0.Q3wckW_3Q81vmLqFxk76ycj2ubBhCGXYXagMDoLLDNM"
-    );
-  }catch(e){ sb = null; }
-  if(!sb){ renderAuth(); return; }
-  sb.auth.getSession().then(({ data })=>{
-    sbUser = data.session ? data.session.user : null;
+    if(window.firebase && firebase.initializeApp && firebase.auth && firebase.firestore){
+      firebase.initializeApp(FIREBASE_CONFIG);
+      fbAuth = firebase.auth();
+      fbDb = firebase.firestore();
+    }
+  }catch(e){ fbAuth = null; fbDb = null; }
+  if(!fbAuth){ renderAuth(); return; }
+  fbAuth.onAuthStateChanged((user)=>{
+    fbUser = user || null;
     renderAuth();
-    if(sbUser) pullSync();
+    if(fbUser) pullSync();
   });
-  sb.auth.onAuthStateChange((_e, session)=>{
-    sbUser = session ? session.user : null;
-    renderAuth();
-    if(sbUser) pullSync();
-  });
-  const sendBtn = document.getElementById("authSend");
-  if(sendBtn) sendBtn.onclick = async ()=>{
+  function readCreds(){
     const email = document.getElementById("authEmail").value.trim();
-    const msg = document.getElementById("authMsg");
-    if(!email){ msg.textContent = "メールアドレスを入力してください"; return; }
-    msg.textContent = "送信中…";
-    const { error } = await sb.auth.signInWithOtp({
-      email: email,
-      options: { emailRedirectTo: location.origin + location.pathname }
-    });
-    msg.textContent = error
-      ? "送信に失敗しました。アドレスを確認してください"
-      : "メールを送りました。届いたリンクを、このアプリを開くブラウザで開くとログインできます";
+    const pass = document.getElementById("authPass").value;
+    if(!email){ authMsg("メールアドレスを入力してください"); return null; }
+    if(!pass){ authMsg("パスワードを入力してください"); return null; }
+    return { email: email, pass: pass };
+  }
+  const loginBtn = document.getElementById("authLogin");
+  if(loginBtn) loginBtn.onclick = async ()=>{
+    const c = readCreds(); if(!c) return;
+    authMsg("ログイン中…");
+    try{
+      await fbAuth.signInWithEmailAndPassword(c.email, c.pass);
+      authMsg("");
+    }catch(e){ authMsg(authErrorMsg(e)); }
+  };
+  const signupBtn = document.getElementById("authSignup");
+  if(signupBtn) signupBtn.onclick = async ()=>{
+    const c = readCreds(); if(!c) return;
+    authMsg("登録中…");
+    try{
+      await fbAuth.createUserWithEmailAndPassword(c.email, c.pass);
+      authMsg("");
+    }catch(e){ authMsg(authErrorMsg(e)); }
+  };
+  const resetBtn = document.getElementById("authReset");
+  if(resetBtn) resetBtn.onclick = async ()=>{
+    const email = document.getElementById("authEmail").value.trim();
+    if(!email){ authMsg("パスワード再設定にはメールアドレスを入力してください"); return; }
+    authMsg("送信中…");
+    try{
+      await fbAuth.sendPasswordResetEmail(email);
+      authMsg("パスワード再設定用のメールを送りました。メール内のリンクから再設定してください");
+    }catch(e){ authMsg(authErrorMsg(e)); }
   };
   const outBtn = document.getElementById("authOutBtn");
-  if(outBtn) outBtn.onclick = async ()=>{ await sb.auth.signOut(); sbUser = null; renderAuth(); };
+  if(outBtn) outBtn.onclick = async ()=>{ await fbAuth.signOut(); fbUser = null; renderAuth(); };
   const nowBtn = document.getElementById("syncNow");
   if(nowBtn) nowBtn.onclick = ()=>pullSync();
   renderAuth();
