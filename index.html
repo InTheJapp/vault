@@ -265,6 +265,7 @@ nav.tabs button:active{transform:scale(.94)}
       <h2>現在の残高</h2>
       <div class="big-balance" id="balanceNow">¥0</div>
       <div class="diff flat" id="balanceDiff">まだ記録がありません</div>
+      <div class="diff flat" id="todayTx" style="margin-top:4px"></div>
       <div id="acctBreakdown" style="margin-top:10px"></div>
       <canvas id="chart" width="640" height="220"></canvas>
       <div class="note">予備の¥40,000は触らない前提で、目標の計算からも外しています。</div>
@@ -444,7 +445,7 @@ nav.tabs button:active{transform:scale(.94)}
 <script>
 "use strict";
 var fbAuth = null, fbDb = null, fbUser = null, syncTimer = null;
-const APP_VERSION = "2.21.0";
+const APP_VERSION = "2.22.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -477,21 +478,44 @@ let viewMonth = (()=>{ const d=new Date(); return d.getFullYear()+"-"+String(d.g
 function load(){
   try{
     const raw = localStorage.getItem(LS_KEY);
-    if(raw){ const s = JSON.parse(raw); if(s && Array.isArray(s.goals)) return s; }
+    if(raw){ const s = JSON.parse(raw); if(s && Array.isArray(s.goals)){ migrateTxAbsorbed(s); return s; } }
   }catch(e){}
   return { goals: DEFAULT_GOALS.slice(), balances: SEED_BALANCES.slice(), txs: [], accounts: DEFAULT_ACCOUNTS.slice() };
 }
+/* v2.22移行：吸収フラグのない古い収支は、最後の残高記録の日付以前なら吸収済み扱いにする
+   （旧版は日付で切り捨てていたため、その扱いを維持して残高が変わらないようにする） */
+function migrateTxAbsorbed(s){
+  if(!s || !Array.isArray(s.balances) || !Array.isArray(s.txs)) return;
+  const b = s.balances.slice().sort((x,y)=> x.date<y.date?-1:1);
+  if(!b.length) return;
+  const lastDate = b[b.length-1].date;
+  s.txs.forEach(t=>{ if(t.absorbed === undefined && t.date <= lastDate) t.absorbed = true; });
+}
 function accounts(){ return (state.accounts && state.accounts.length) ? state.accounts : DEFAULT_ACCOUNTS; }
-/* 最新の残高記録の日付以降の収支（未吸収分）の合計。acctId指定時はその項目分だけ */
+/* 未吸収の収支の合計（＝最後の残高記録の後に記録された分）。acctId指定時はその項目分だけ。
+   判定は吸収済みフラグのみ（日付では切らない）ので、遡って入れた収支も残高に反映される。
+   「残高に反映しない」の収支は含めない。フラグのない古い収支は最初の内訳に属するものとして扱う */
 function txDeltaSince(dateStr, acctId){
   let s = 0;
   (state.txs || []).forEach(t=>{
     if(t.absorbed) return;
-    if(t.date < dateStr) return;
-    if(acctId !== undefined && (t.acct || null) !== acctId) return;
+    if(t.acct === null) return;
+    if(acctId !== undefined){
+      const a = (t.acct === undefined) ? (accounts()[0] && accounts()[0].id) : t.acct;
+      if(a !== acctId) return;
+    }
     s += t.type === "in" ? t.amount : -t.amount;
   });
   return s;
+}
+/* 指定日の収支合計（吸収済みかどうかに関係なく、その日の記録そのもの） */
+function dayTotals(dateStr){
+  let inc = 0, out = 0;
+  (state.txs || []).forEach(t=>{
+    if(t.date !== dateStr) return;
+    if(t.type === "in") inc += t.amount; else out += t.amount;
+  });
+  return { inc: inc, out: out };
 }
 function accountBalance(id){
   const b = sortedBalances();
@@ -568,6 +592,16 @@ function renderHome(){
   } else if(b.length === 1){
     diffEl.textContent = "記録は1件だけです"; diffEl.className = "diff flat";
   }
+  /* 今日の収支（その日に何円使って何円手に入れたか） */
+  const tt = document.getElementById("todayTx");
+  if(tt){
+    const d = dayTotals(todayStr());
+    tt.textContent = (d.inc > 0 || d.out > 0)
+      ? "今日（" + todayStr().slice(5).replace("-", "/") + "）の収支：収入 " + yen(d.inc) + " ／ 支出 " + yen(d.out)
+      : "";
+  }
+  /* 残高を記録フォームの入力欄も、収支を反映した今の残高で更新する（編集中は触らない） */
+  if(!editingBalDate) renderBalParts();
   drawChart(b);
   /* 内訳（アカウント別） */
   const bd = document.getElementById("acctBreakdown");
@@ -648,6 +682,14 @@ function renderBalHistory(){
         hp.className = "hparts"; hp.textContent = segs.join("・");
         left.appendChild(hp);
       }
+    }
+    /* その日の収支（何円使って何円手に入れたか） */
+    const dt2 = dayTotals(snap.date);
+    if(dt2.inc > 0 || dt2.out > 0){
+      const hp2 = document.createElement("div");
+      hp2.className = "hparts";
+      hp2.textContent = "収入 " + yen(dt2.inc) + "・支出 " + yen(dt2.out);
+      left.appendChild(hp2);
     }
     const right = document.createElement("div");
     right.className = "hright";
@@ -1135,8 +1177,13 @@ document.getElementById("txForm").addEventListener("submit", (e)=>{
   const acct = document.getElementById("txAcct").value || null;
   if(editingTxId){
     const t = state.txs.find(x=>x.id===editingTxId);
-    if(t){ t.date = date; t.type = txType; t.amount = amount; t.cat = cat; t.memo = memo; t.acct = acct; }
-    else state.txs.push({ id: editingTxId, date, type: txType, amount, cat, memo, acct });
+    if(t){
+      t.date = date; t.type = txType; t.amount = amount; t.cat = cat; t.memo = memo; t.acct = acct;
+      /* 編集後の日付が最後の残高記録以前なら、その記録に含まれている扱い（吸収済み） */
+      const lb = sortedBalances();
+      t.absorbed = lb.length ? (date <= lb[lb.length-1].date) : false;
+    }
+    else state.txs.push({ id: editingTxId, date, type: txType, amount, cat, memo, acct, absorbed: false });
     save();
     viewMonth = date.slice(0,7);
     renderBook(); renderHome();
@@ -1144,7 +1191,7 @@ document.getElementById("txForm").addEventListener("submit", (e)=>{
     return;
   }
   state.txs.push({ id: Date.now()+"-"+Math.random().toString(36).slice(2,7),
-    date, type: txType, amount, cat, memo, acct });
+    date, type: txType, amount, cat, memo, acct, absorbed: false });
   save();
   viewMonth = date.slice(0,7);
   renderBook(); renderHome();
