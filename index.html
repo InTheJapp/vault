@@ -309,6 +309,7 @@ nav.tabs button:active{transform:scale(.94)}
         <input type="text" id="txCat" class="wide" list="catList" placeholder="カテゴリ（自由入力OK）">
         <datalist id="catList"></datalist>
         <input type="text" id="txMemo" class="wide" placeholder="メモ（任意）">
+        <select id="txAcct" class="wide" aria-label="どの残高の項目から"></select>
         <button class="btn wide" type="submit" id="txSubmit">追加する</button>
         <button class="btn sub wide" type="button" id="txEditCancel" style="display:none;margin-top:8px">編集をやめる</button>
       </form>
@@ -385,6 +386,15 @@ nav.tabs button:active{transform:scale(.94)}
       <p class="note" id="updateMsg">強制更新はキャッシュを消して最新版を読み込み直します（データは消えません）。</p>
     </div>
     <div class="card">
+      <h2>Museへの改善リクエスト</h2>
+      <p class="note">Vaultで「こうしてほしい」と思ったことを書いて送ると、Museに直接届きます。届いたリクエストはMuseが自動でアップデート作業を始めます。</p>
+      <textarea id="reqText" rows="3" placeholder="例：支出を入れるとき、項目を選べるようにして" style="width:100%;box-sizing:border-box"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn sub" id="reqSend" type="button">Museに送る</button>
+      </div>
+      <p class="note" id="reqMsg"></p>
+    </div>
+    <div class="card">
       <h2>データのバックアップ</h2>
       <div class="row">
         <button class="btn sub" id="exportBtn">書き出す（JSON）</button>
@@ -434,7 +444,7 @@ nav.tabs button:active{transform:scale(.94)}
 <script>
 "use strict";
 var fbAuth = null, fbDb = null, fbUser = null, syncTimer = null;
-const APP_VERSION = "2.20.0";
+const APP_VERSION = "2.21.0";
 const LS_KEY = "savings-planner-v2";
 const RESERVE = 40000;
 const GOAL_COLORS = ["#35c759","#0a84ff","#bf5af2","#ff9f0a","#ff375f","#64d2ff"];
@@ -472,14 +482,33 @@ function load(){
   return { goals: DEFAULT_GOALS.slice(), balances: SEED_BALANCES.slice(), txs: [], accounts: DEFAULT_ACCOUNTS.slice() };
 }
 function accounts(){ return (state.accounts && state.accounts.length) ? state.accounts : DEFAULT_ACCOUNTS; }
+/* 最新の残高記録の日付以降の収支（未吸収分）の合計。acctId指定時はその項目分だけ */
+function txDeltaSince(dateStr, acctId){
+  let s = 0;
+  (state.txs || []).forEach(t=>{
+    if(t.absorbed) return;
+    if(t.date < dateStr) return;
+    if(acctId !== undefined && (t.acct || null) !== acctId) return;
+    s += t.type === "in" ? t.amount : -t.amount;
+  });
+  return s;
+}
 function accountBalance(id){
   const b = sortedBalances();
-  for(let i = b.length - 1; i >= 0; i--){
-    if(b[i].parts && typeof b[i].parts[id] === "number") return b[i].parts[id];
+  if(!b.length) return txDeltaSince("0000-00-00", id);
+  const last = b[b.length - 1];
+  let base = null;
+  if(last.parts && typeof last.parts[id] === "number") base = last.parts[id];
+  else{
+    for(let i = b.length - 1; i >= 0; i--){
+      if(b[i].parts && typeof b[i].parts[id] === "number"){ base = b[i].parts[id]; break; }
+    }
+    if(base === null){
+      const anyParts = b.some(x=>x.parts);
+      base = (!anyParts && accounts()[0] && accounts()[0].id === id) ? last.amount : 0;
+    }
   }
-  const anyParts = b.some(x=>x.parts);
-  if(!anyParts && accounts()[0] && accounts()[0].id === id) return currentBalance();
-  return 0;
+  return base + txDeltaSince(last.date, id);
 }
 function save(){
   localStorage.setItem(LS_KEY, JSON.stringify(state));
@@ -489,7 +518,12 @@ function save(){
 function yen(n){ return "¥" + Math.round(n).toLocaleString("ja-JP"); }
 function todayStr(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function sortedBalances(){ return state.balances.slice().sort((a,b)=> a.date<b.date?-1:1); }
-function currentBalance(){ const b = sortedBalances(); return b.length? b[b.length-1].amount : 0; }
+function currentBalance(){
+  const b = sortedBalances();
+  if(!b.length) return txDeltaSince("0000-00-00");
+  const last = b[b.length-1];
+  return last.amount + txDeltaSince(last.date);
+}
 
 /* 到達予測：直近の残高の増減ペース（円/日）から */
 function pacePerDay(){
@@ -755,13 +789,14 @@ function renderBook(){
     const tr = document.createElement("tr");
     const d = document.createElement("td"); d.textContent = t.date.slice(5).replace("-","/"); d.style.whiteSpace="nowrap";
     const c = document.createElement("td");
-    c.textContent = t.cat + (t.memo? "｜"+t.memo : "");
+    const acctName = t.acct ? (accounts().find(a=>a.id===t.acct) || {}).name : null;
+    c.textContent = t.cat + (acctName ? "（" + acctName + "）" : "") + (t.memo? "｜"+t.memo : "");
     const a = document.createElement("td");
     a.className = "amt " + t.type; a.textContent = (t.type==="in"?"+":"−") + yen(t.amount).slice(1).replace(/^/,"¥");
     a.textContent = (t.type==="in"?"+":"−") + yen(t.amount);
     const del = document.createElement("td");
     const btn = document.createElement("button"); btn.className="del"; btn.textContent="×";
-    btn.addEventListener("click", ()=>{ if(confirm("この記録を消しますか？")){ state.txs = state.txs.filter(x=>x.id!==t.id); if(editingTxId===t.id) endTxEdit(); save(); renderBook(); } });
+    btn.addEventListener("click", ()=>{ if(confirm("この記録を消しますか？")){ state.txs = state.txs.filter(x=>x.id!==t.id); if(editingTxId===t.id) endTxEdit(); save(); renderBook(); renderHome(); } });
     del.appendChild(btn);
     tr.appendChild(d); tr.appendChild(c); tr.appendChild(a); tr.appendChild(del);
     tr.style.cursor = "pointer";
@@ -795,7 +830,7 @@ function renderGoalEdit(){
     list.appendChild(row);
   });
 }
-function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); renderGoalsPage(); renderBalParts(); renderAcctSettings(); }
+function renderAll(){ renderHome(); renderBook(); renderGoalEdit(); renderGoalsPage(); renderBalParts(); renderAcctSettings(); renderTxAcctOptions(); }
 
 /* 内訳（アカウント）の管理 */
 function renderAcctSettings(){
@@ -1021,12 +1056,31 @@ document.getElementById("balanceForm").addEventListener("submit", (e)=>{
   if(wasEditing && wasEditing !== date) state.balances = state.balances.filter(b=>b.date!==wasEditing);
   state.balances = state.balances.filter(b=>b.date!==date);
   state.balances.push({date, amount, parts});
+  /* この日以前の収支は残高記録に取り込み済みとして扱う（二重計算防止） */
+  state.txs.forEach(t=>{ if(t.date <= date) t.absorbed = true; });
   save(); renderHome();
   if(wasEditing){ endBalEdit(); alert("更新しました"); }
   else alert("記録しました");
 });
 
 /* 収支フォーム */
+function renderTxAcctOptions(){
+  const sel = document.getElementById("txAcct");
+  if(!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = "";
+  accounts().forEach(a=>{
+    const o = document.createElement("option");
+    o.value = a.id; o.textContent = a.name;
+    sel.appendChild(o);
+  });
+  const none = document.createElement("option");
+  none.value = ""; none.textContent = "残高に反映しない";
+  sel.appendChild(none);
+  const ids = accounts().map(a=>a.id);
+  if(cur && (cur === "" || ids.indexOf(cur) !== -1)) sel.value = cur;
+  else if(ids.length) sel.value = ids[0];
+}
 function moveSegPill(){
   const pill = document.getElementById("segPill");
   const btn = document.getElementById(txType==="in" ? "segIn" : "segOut");
@@ -1054,6 +1108,8 @@ function startTxEdit(t){
   setTxType(t.type);
   document.getElementById("txCat").value = t.cat;
   document.getElementById("txMemo").value = t.memo || "";
+  renderTxAcctOptions();
+  document.getElementById("txAcct").value = t.acct || "";
   document.getElementById("txSubmit").textContent = "更新する";
   document.getElementById("txEditCancel").style.display = "";
   document.getElementById("txForm").scrollIntoView({block:"center", behavior:"smooth"});
@@ -1065,6 +1121,7 @@ function endTxEdit(){
   document.getElementById("txDate").value = todayStr();
   document.getElementById("txAmount").value = "";
   document.getElementById("txMemo").value = "";
+  renderTxAcctOptions();
   setTxType("out");
 }
 document.getElementById("txEditCancel").addEventListener("click", ()=>endTxEdit());
@@ -1075,21 +1132,22 @@ document.getElementById("txForm").addEventListener("submit", (e)=>{
   if(!date || isNaN(amount) || amount<=0) return;
   const cat = document.getElementById("txCat").value.trim() || "その他";
   const memo = document.getElementById("txMemo").value.trim();
+  const acct = document.getElementById("txAcct").value || null;
   if(editingTxId){
     const t = state.txs.find(x=>x.id===editingTxId);
-    if(t){ t.date = date; t.type = txType; t.amount = amount; t.cat = cat; t.memo = memo; }
-    else state.txs.push({ id: editingTxId, date, type: txType, amount, cat, memo });
+    if(t){ t.date = date; t.type = txType; t.amount = amount; t.cat = cat; t.memo = memo; t.acct = acct; }
+    else state.txs.push({ id: editingTxId, date, type: txType, amount, cat, memo, acct });
     save();
     viewMonth = date.slice(0,7);
-    renderBook();
+    renderBook(); renderHome();
     endTxEdit();
     return;
   }
   state.txs.push({ id: Date.now()+"-"+Math.random().toString(36).slice(2,7),
-    date, type: txType, amount, cat, memo });
+    date, type: txType, amount, cat, memo, acct });
   save();
   viewMonth = date.slice(0,7);
-  renderBook();
+  renderBook(); renderHome();
   document.getElementById("txAmount").value = "";
   document.getElementById("txMemo").value = "";
 });
@@ -1152,6 +1210,27 @@ document.getElementById("clearBalBtn").addEventListener("click", ()=>{
 
 document.getElementById("verLabel").textContent = APP_VERSION;
 document.getElementById("footVer").textContent = APP_VERSION;
+
+/* Museへの改善リクエスト送信（FormSubmit経由でClaudeのメールボックスへ） */
+document.getElementById("reqSend").addEventListener("click", ()=>{
+  const ta = document.getElementById("reqText");
+  const msg = document.getElementById("reqMsg");
+  const text = ta.value.trim();
+  if(!text){ msg.textContent = "リクエストの内容を書いてください。"; return; }
+  const btn = document.getElementById("reqSend");
+  btn.disabled = true; msg.textContent = "送信中…";
+  fetch("https://formsubmit.co/ajax/watasora210@muse.ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify({ _subject: "[Vault Request] 改善リクエスト", message: text, app: "Vault ver " + APP_VERSION })
+  }).then(r=>{
+    if(!r.ok) throw new Error("send failed");
+    ta.value = "";
+    msg.textContent = "送りました。Museが確認してアップデートします。";
+  }).catch(()=>{
+    msg.textContent = "送信に失敗しました。通信環境を確認してもう一度試してください。";
+  }).finally(()=>{ btn.disabled = false; });
+});
 setTxType("out");
 renderAll();
 requestAnimationFrame(()=>movePill(document.querySelector("nav.tabs button.on")));
